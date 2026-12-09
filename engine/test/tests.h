@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <time.h>
+#include "bytes.h"
 
 void test_page(void);
 void test_mem_io(uint64_t seed);
@@ -11,6 +12,8 @@ void test_btree(uint64_t seed);
 void test_crc32c(uint64_t seed);
 void test_freelist(uint64_t seed);
 void test_store(uint64_t seed);
+
+void test_doc(uint64_t seed);
 
 static double now_s(void) {
     struct timespec ts;

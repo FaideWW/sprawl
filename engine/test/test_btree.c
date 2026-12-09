@@ -11,13 +11,14 @@
 #include "result.h"
 #include "rng.h"
 #include "simple_alloc.h"
+#include "store.h"
 #include "tests.h"
 
 #define ENTRY_COUNT 256
 #define TEST_KEY_SIZE_BYTES 8
 #define TEST_VALUE_SIZE_BYTES 8
 #define TEST_CACHE_SLOTS_MAX 64
-_Static_assert(TEST_CACHE_SLOTS_MAX >= DOC_CACHE_SLOTS, "arrays too small for cache");
+_Static_assert(TEST_CACHE_SLOTS_MAX >= STORE_CACHE_SLOTS_MIN, "arrays too small for cache");
 
 static sprawl_cache_slot slots[TEST_CACHE_SLOTS_MAX];
 static uint8_t pages[TEST_CACHE_SLOTS_MAX][PAGE_SIZE_BYTES];
@@ -258,19 +259,19 @@ static void prune_random(uint64_t *rng, uint32_t deletes) {
 }
 
 static void build_tree(uint64_t *rng, uint8_t key_size, uint32_t n) {
-    test_btree_init(rng, DOC_CACHE_SLOTS, key_size);
+    test_btree_init(rng, STORE_CACHE_SLOTS_MIN, key_size);
     populate(rng, n);
     check_model();
 }
 
 static void build_small_tree(uint64_t *rng) {
-    test_btree_init(rng, DOC_CACHE_SLOTS, TEST_KEY_SIZE_BYTES);
+    test_btree_init(rng, STORE_CACHE_SLOTS_MIN, TEST_KEY_SIZE_BYTES);
     populate(rng, leaf_cap() * 3);
     check_model();
 }
 
 static void test_btree_get(uint64_t *rng) {
-    test_btree_init(rng, DOC_CACHE_SLOTS, TEST_KEY_SIZE_BYTES);
+    test_btree_init(rng, STORE_CACHE_SLOTS_MIN, TEST_KEY_SIZE_BYTES);
     uint32_t inserts = leaf_cap() * 3;
     populate(rng, inserts);
     check_model();
@@ -346,7 +347,7 @@ static void scan_all(uint32_t entries_in_tree) {
 static void test_btree_seek(uint64_t *rng) {
     // Seek on an empty tree
     {
-        test_btree_init(rng, DOC_CACHE_SLOTS, TEST_KEY_SIZE_BYTES);
+        test_btree_init(rng, STORE_CACHE_SLOTS_MIN, TEST_KEY_SIZE_BYTES);
 
         bool found;
         uint8_t k[KEY_SIZE_MAX] = {0};
@@ -762,7 +763,7 @@ static void test_btree_check(uint64_t *rng) {
 
     // case 13: inherited lower-bound mismatch
     {
-        test_btree_init(rng, DOC_CACHE_SLOTS, KEY_SIZE_MAX);
+        test_btree_init(rng, STORE_CACHE_SLOTS_MIN, KEY_SIZE_MAX);
         populate(rng, ENTRY_COUNT);
         CHECK(tree.height >= 3);
 
@@ -780,7 +781,7 @@ static void test_btree_check(uint64_t *rng) {
 
     // case 14: branch level mismatch 
     {
-        test_btree_init(rng, DOC_CACHE_SLOTS, KEY_SIZE_MAX);
+        test_btree_init(rng, STORE_CACHE_SLOTS_MIN, KEY_SIZE_MAX);
         populate(rng, ENTRY_COUNT);
         CHECK(tree.height >= 3);
 
@@ -795,7 +796,7 @@ static void test_btree_check(uint64_t *rng) {
 }
 
 static void test_btree_random(uint64_t *rng) {
-    test_btree_init(rng, DOC_CACHE_SLOTS, 64);
+    test_btree_init(rng, STORE_CACHE_SLOTS_MIN, 64);
     populate(rng, ENTRY_COUNT / 2);
 
     for (uint32_t i = 0; i < 10000; i++) {

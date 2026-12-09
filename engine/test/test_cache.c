@@ -8,19 +8,22 @@
 #include "profile.h"
 #include "result.h"
 #include "rng.h"
+#include "store.h"
 #include "tests.h"
 
-#define INITIAL_PAGES 64 
+#define INITIAL_PAGES 32
 #define PINS_MAX 8
 #define NEWS_MAX 4
+
+_Static_assert(INITIAL_PAGES >= STORE_CACHE_SLOTS_MIN, "must initialize enough pages to fill the whole cache");
 
 static uint8_t model[MEM_IO_PAGES_MAX][PAGE_SIZE_BYTES]; // expected bytes table
 static uint64_t live[MEM_IO_PAGES_MAX];                  // page numbers
 static uint32_t live_count;
 static uint64_t next_page;
 
-static sprawl_cache_slot slots[DOC_CACHE_SLOTS];
-static uint8_t pages[DOC_CACHE_SLOTS][PAGE_SIZE_BYTES]; 
+static sprawl_cache_slot slots[STORE_CACHE_SLOTS_MIN];
+static uint8_t pages[STORE_CACHE_SLOTS_MIN][PAGE_SIZE_BYTES]; 
 static sprawl_cache c;
 static mem_io m;
 
@@ -55,7 +58,7 @@ static void test_cache_init(uint64_t *rng) {
     next_page = INITIAL_PAGES;
     
     sprawl_io io = mem_io_adapter(&m);
-    cache_init(&c, pages, slots, DOC_CACHE_SLOTS, io);
+    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, io);
     c.generation = 2;
 }
 
@@ -103,7 +106,7 @@ static uint8_t *page_create(uint64_t *rng) {
 }
 
 static void test_cache_random(uint64_t *rng) {
-    _Static_assert(PINS_MAX + NEWS_MAX <= DOC_CACHE_SLOTS, "step must fit in the cache");
+    _Static_assert(PINS_MAX + NEWS_MAX <= STORE_CACHE_SLOTS_MIN, "step must fit in the cache");
     test_cache_init(rng);
 
     for (uint32_t step = 0; step < 700; step++) {
@@ -169,15 +172,15 @@ static void test_cache_all_dirty(uint64_t *rng) {
     test_cache_init(rng);
 
     SprawlResult r;
-    RUN(&c, r, cache_reserve(&c, DOC_CACHE_SLOTS));
+    RUN(&c, r, cache_reserve(&c, STORE_CACHE_SLOTS_MIN));
     CHECK(r == SprawlResult_OK);
-    for (uint32_t i = 0; i < DOC_CACHE_SLOTS; i++) {
+    for (uint32_t i = 0; i < STORE_CACHE_SLOTS_MIN; i++) {
         page_create(rng);
     }
 
     cache_unpin_all(&c);
 
-    uint32_t expected_writes = rng_next(rng) % DOC_CACHE_SLOTS + 1;
+    uint32_t expected_writes = rng_next(rng) % STORE_CACHE_SLOTS_MIN + 1;
     
     RUN(&c, r, cache_reserve(&c, expected_writes));
     CHECK(r == SprawlResult_OK);
@@ -187,18 +190,18 @@ static void test_cache_reserve_write_fail(uint64_t *rng) {
     test_cache_init(rng);
 
     SprawlResult r;
-    RUN(&c, r, cache_reserve(&c, DOC_CACHE_SLOTS));
+    RUN(&c, r, cache_reserve(&c, STORE_CACHE_SLOTS_MIN));
     CHECK(r == SprawlResult_OK);
-    for (uint32_t i = 0; i < DOC_CACHE_SLOTS; i++) {
+    for (uint32_t i = 0; i < STORE_CACHE_SLOTS_MIN; i++) {
         page_create(rng);
     }
 
     cache_unpin_all(&c);
 
-    m.fail_call = m.calls + 1 + rng_next(rng) % DOC_CACHE_SLOTS;
-    RUN(&c, r, cache_reserve(&c, DOC_CACHE_SLOTS));
+    m.fail_call = m.calls + 1 + rng_next(rng) % STORE_CACHE_SLOTS_MIN;
+    RUN(&c, r, cache_reserve(&c, STORE_CACHE_SLOTS_MIN));
     CHECK(r == SprawlResult_IOError);
-    RUN(&c, r, cache_reserve(&c, DOC_CACHE_SLOTS));
+    RUN(&c, r, cache_reserve(&c, STORE_CACHE_SLOTS_MIN));
     CHECK(r == SprawlResult_OK);
 
     for (uint64_t n = INITIAL_PAGES; n < next_page; n++) {
@@ -300,9 +303,9 @@ static void test_cache_drop_all(uint64_t *rng) {
     test_cache_init(rng);
 
     SprawlResult r;
-    RUN(&c, r, cache_reserve(&c, DOC_CACHE_SLOTS));
+    RUN(&c, r, cache_reserve(&c, STORE_CACHE_SLOTS_MIN));
     CHECK(r == SprawlResult_OK);
-    for (uint32_t i = 0; i < DOC_CACHE_SLOTS; i++) {
+    for (uint32_t i = 0; i < STORE_CACHE_SLOTS_MIN; i++) {
         sprawl_page_header h;
         page_header_read(model[i], &h);
         uint8_t *page;
@@ -314,7 +317,7 @@ static void test_cache_drop_all(uint64_t *rng) {
     cache_drop_all(&c);
 
     uint64_t reads = m.reads;
-    uint32_t read_count = rng_next(rng) % DOC_CACHE_SLOTS + 1;
+    uint32_t read_count = rng_next(rng) % STORE_CACHE_SLOTS_MIN + 1;
 
     RUN(&c, r, cache_reserve(&c, read_count));
     CHECK(r == SprawlResult_OK);
@@ -352,14 +355,14 @@ static void test_cache_reserve_idempotency(uint64_t *rng) {
 
     // force all slots to be dirty
     SprawlResult r;
-    RUN(&c, r, cache_reserve(&c, DOC_CACHE_SLOTS));
+    RUN(&c, r, cache_reserve(&c, STORE_CACHE_SLOTS_MIN));
     CHECK(r == SprawlResult_OK);
-    for (uint32_t i = 0; i < DOC_CACHE_SLOTS; i++) {
+    for (uint32_t i = 0; i < STORE_CACHE_SLOTS_MIN; i++) {
         page_create(rng);
     }
     cache_unpin_all(&c);
 
-    uint32_t to_reserve = (uint32_t)(1 + rng_next(rng) % DOC_CACHE_SLOTS);
+    uint32_t to_reserve = (uint32_t)(1 + rng_next(rng) % STORE_CACHE_SLOTS_MIN);
 
     CHECK(cache_reserve(&c, to_reserve) == SprawlResult_Pending);
     uint32_t queue_len = c.in_flight;
@@ -376,12 +379,12 @@ static void test_cache_reserve_idempotency(uint64_t *rng) {
 static void test_cache_persist_then_crash(uint64_t *rng) {
     test_cache_init(rng);
     
-    uint32_t n = (uint32_t)(1 + rng_next(rng) % DOC_CACHE_SLOTS);
+    uint32_t n = (uint32_t)(1 + rng_next(rng) % STORE_CACHE_SLOTS_MIN);
     SprawlResult r;
     RUN(&c, r, cache_reserve(&c, n));
     CHECK(r == SprawlResult_OK);
 
-    uint64_t page_nums[DOC_CACHE_SLOTS];
+    uint64_t page_nums[STORE_CACHE_SLOTS_MIN];
     for (uint32_t i = 0; i < n; i++) {
         uint8_t *page = page_create(rng);
         page_nums[i] = PAGE_PAGENUM(page);
@@ -394,7 +397,7 @@ static void test_cache_persist_then_crash(uint64_t *rng) {
     CHECK(r == SprawlResult_OK);
 
     c.generation++;
-    uint32_t k = (uint32_t)(1 + rng_next(rng) % DOC_CACHE_SLOTS);
+    uint32_t k = (uint32_t)(1 + rng_next(rng) % STORE_CACHE_SLOTS_MIN);
     RUN(&c, r, cache_reserve(&c, k));
     CHECK(r == SprawlResult_OK);
 
@@ -405,7 +408,7 @@ static void test_cache_persist_then_crash(uint64_t *rng) {
 
     CHECK(cache_write_dirty(&c) == SprawlResult_Pending);
     mem_io_crash(&m, rng);
-    cache_init(&c, pages, slots, DOC_CACHE_SLOTS, mem_io_adapter(&m));
+    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, mem_io_adapter(&m));
     c.generation = 100;
     for (uint32_t i = 0; i < n; i++) {
         RUN(&c, r, cache_reserve(&c, 1));

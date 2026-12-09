@@ -7,8 +7,10 @@
 #include "profile.h"
 #include "result.h"
 
-_Static_assert(2 * TREE_HEIGHT_MAX + 1 + FL_RESERVE(2 * TREE_HEIGHT_MAX + 1) <= DOC_CACHE_SLOTS, 
-               "cache must fit the largest freelist operation");
+#define STORE_CACHE_SLOTS_MIN (2 * TREE_HEIGHT_MAX + 1 + FL_RESERVE(2 * TREE_HEIGHT_MAX + 1))
+
+_Static_assert(STORE_CACHE_SLOTS_MIN <= DOC_CACHE_SLOTS, 
+               "cache must fit the largest single operation (including freelist)");
 
 /**
 *   SUPERBLOCK PAGE FORMAT 

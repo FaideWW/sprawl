@@ -8,13 +8,14 @@
 #include "profile.h"
 #include "result.h"
 #include "rng.h"
+#include "store.h"
 #include "tests.h"
 #include <string.h>
 
 #define TEST_CACHE_SLOTS_MAX 64
-_Static_assert(TEST_CACHE_SLOTS_MAX >= DOC_CACHE_SLOTS, "arrays too small for cache");
+_Static_assert(TEST_CACHE_SLOTS_MAX >= STORE_CACHE_SLOTS_MIN, "arrays too small for cache");
 #define TEST_TABLE 1
-#define STEP_ALLOCS_MAX 6   // allocs + frees + FL_RESERVE(t) must fit in DOC_CACHE_SLOTS
+#define STEP_ALLOCS_MAX 6   // allocs + frees + FL_RESERVE(t) must fit in STORE_CACHE_SLOTS_MIN
 #define STEP_FREES_MAX (2 * STEP_ALLOCS_MAX)
 #define CHAIN_STEPS (4 * FL_CAP / (STEP_ALLOCS_MAX + STEP_FREES_MAX) + 1)
 
@@ -115,7 +116,7 @@ static void step(uint64_t *rng, uint32_t allocs, uint32_t frees) {
 static void test_fl_init(uint64_t *rng) {
     mem_io_init(&m, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
     sprawl_io io = mem_io_adapter(&m);
-    cache_init(&c, pages, slots, DOC_CACHE_SLOTS, io);
+    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, io);
     c.generation = 2;
     CHECK(freelist_init(&f, &c, (fl_cursor){0,0}, 2) == SprawlResult_OK);
     a = freelist_alloc(&f);

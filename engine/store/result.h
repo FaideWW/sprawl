@@ -20,4 +20,10 @@ static inline uint32_t result_severity(SprawlResult r) {
     }
 }
 
+static inline SprawlResult result_fold(SprawlResult a, SprawlResult b) {
+    if (a == SprawlResult_Pending || b == SprawlResult_Pending) return SprawlResult_Pending;
+    if (a == b) return a;
+    return (result_severity(a) > result_severity(b)) ? a : b;
+}
+
 #endif // SPRAWL_RESULT_H_

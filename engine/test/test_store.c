@@ -51,7 +51,7 @@ static uint32_t patch_case;
 // reset store state
 static void restart(void) {
     memset(&s, 0, sizeof(s));
-    cache_init(&c, pages, slots, DOC_CACHE_SLOTS, mem_io_adapter(&m));
+    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, mem_io_adapter(&m));
 }
 
 // reset model state

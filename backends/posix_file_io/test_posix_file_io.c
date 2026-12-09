@@ -21,6 +21,9 @@
 #define TABLE_KEY_SIZE 8
 #define TABLE_VALUE_SIZE 8
 
+_Static_assert(QUEUE_SIZE_MAX >= STORE_CACHE_SLOTS_MIN + 2, 
+               "queue must hold the cache size + 2 (superblock write+flush)");
+
 static posix_file_io f;
 
 static int file_create(void) {
@@ -297,8 +300,8 @@ static void test_pfio_full_store(uint64_t *rng) {
     sprawl_store s = {0};
     sprawl_cache c = {0};
     sprawl_table tables[STORE_TABLES_MAX];
-    sprawl_cache_slot slots[DOC_CACHE_SLOTS];
-    uint8_t pages[DOC_CACHE_SLOTS][PAGE_SIZE_BYTES];
+    sprawl_cache_slot slots[STORE_CACHE_SLOTS_MIN];
+    uint8_t pages[STORE_CACHE_SLOTS_MIN][PAGE_SIZE_BYTES];
     uint8_t doc_id[16] = {0};
     doc_id[0] = 0xFF;
 
@@ -308,7 +311,7 @@ static void test_pfio_full_store(uint64_t *rng) {
         tables[i].value_size = TABLE_VALUE_SIZE;
     }
 
-    cache_init(&c, pages, slots, DOC_CACHE_SLOTS, io);   
+    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, io);   
 
     SprawlResult r;
     RUN(&c, r, store_open(&s, &c, tables, STORE_TABLES_MAX));
@@ -332,7 +335,7 @@ static void test_pfio_full_store(uint64_t *rng) {
     CHECK(r == SprawlResult_OK);
 
     memset(&s, 0, sizeof(sprawl_store));
-    cache_init(&c, pages, slots, DOC_CACHE_SLOTS, io);
+    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, io);
     RUN(&c, r, store_open(&s, &c, tables, STORE_TABLES_MAX));
     CHECK(r == SprawlResult_OK);
     

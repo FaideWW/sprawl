@@ -12,6 +12,8 @@ static void run_all(uint64_t seed) {
     TIMED(test_crc32c(seed));
     TIMED(test_freelist(seed));
     TIMED(test_store(seed));
+
+    TIMED(test_doc(seed));
 }
 
 
