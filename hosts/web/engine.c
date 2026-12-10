@@ -1,8 +1,10 @@
+#include <emscripten.h>
 #include <inttypes.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include "bytes.h"
 #include "io.h"
 #include "opfs.h"
 #include "page_cache.h"
@@ -10,6 +12,15 @@
 #include "renderer.h"
 #include "result.h"
 #include "store.h"
+
+EM_JS(void, js_panic, (const char *file, int line, const char *cond), {
+    console.error(UTF8ToString(file) + ":" + line + ": CHECK failed: " + UTF8ToString(cond));
+})
+
+_Noreturn void sprawl_panic(const char *file, int line, const char *cond) {
+    js_panic(file, line, cond);
+    __builtin_trap();
+}
 
 #define SRGB_LINEAR_CUTOFF 0.04045f 
 #define SRGB_SLOPE 12.92f

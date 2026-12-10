@@ -4,6 +4,11 @@
 #include <time.h>
 #include "tests.h"
 
+_Noreturn void sprawl_panic(const char *file, int line, const char *cond) {
+    fprintf(stderr, "%s:%d: CHECK failed: %s\n", file, line, cond);
+    abort();
+}
+
 static void run_all(uint64_t seed) {
     TIMED(test_mem_io(seed));
     TIMED(test_page());

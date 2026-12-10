@@ -6,11 +6,13 @@
 #if defined(SPRAWL_PROFILE_TEST)
 #   define PAGE_SIZE_BYTES 512
 #   define DOC_CACHE_SLOTS 100
-#   define CHUNK_SIZE_BYTES 176
+#   define CHUNK_POINTS_MAX 14
+#   define CHUNK_SIZE_BYTES (CHUNK_POINTS_MAX * 12)
 #elif defined(SPRAWL_PROFILE_BROWSER)
 #   define PAGE_SIZE_BYTES KB(16)
 #   define DOC_CACHE_SLOTS 4096         // 64MB
-#   define CHUNK_SIZE_BYTES 768         // TODO: points per chunk, pending measurement
+#   define CHUNK_POINTS_MAX 64
+#   define CHUNK_SIZE_BYTES (CHUNK_POINTS_MAX * 12)         
 #else 
 #   error "SPRAWL_PROFILE_ not defined"
 #endif

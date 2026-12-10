@@ -2,12 +2,10 @@
 #define SPRAWL_BYTES_H_
 
 #include <stdint.h>
-#include <stdlib.h>
-#include <stdio.h>
 
-#define CHECK(cond) do { if (!(cond)) { \
-    fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); \
-    abort(); } } while (0)
+_Noreturn void sprawl_panic(const char *file, int line, const char *cond);
+
+#define CHECK(cond) do { if (!(cond)) { sprawl_panic(__FILE__, __LINE__, #cond); } } while (0)
 
 // Little-endian
 //

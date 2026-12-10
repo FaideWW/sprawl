@@ -2,6 +2,7 @@
 #define SPRAWL_TESTS_H_
 
 #include <stdint.h>
+#include <stdio.h>
 #include <time.h>
 #include "bytes.h"
 

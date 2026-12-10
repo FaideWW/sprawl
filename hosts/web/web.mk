@@ -12,6 +12,7 @@ CFLAGS := -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wwrite-strings \
 		  -Wconversion -Wsign-conversion -Wstrict-prototypes \
 		  -Wmissing-prototypes -Wvla -Werror \
 		  -g -fno-omit-frame-pointer \
+		  $(ENGINE_CFLAGS) \
 		  $(ENGINE_INC) $(OPFS_INC) $(WEBGPU_FLAGS) \
 		  -DSPRAWL_PROFILE_BROWSER
 
