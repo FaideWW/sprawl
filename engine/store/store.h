@@ -57,19 +57,19 @@ typedef enum {
 } StoreState;
 
 typedef struct {
-    uint64_t root;
-    uint8_t id;
-    uint8_t height;
-    uint16_t key_size;
-    uint16_t value_size;
+    u64 root;
+    u8 id;
+    u8 height;
+    u16 key_size;
+    u16 value_size;
 } superblock_table_desc;
 
 typedef struct {
-    uint64_t seq_num;
-    uint64_t page_count;
-    uint8_t doc_id[16];
+    u64 seq_num;
+    u64 page_count;
+    u8 doc_id[16];
     fl_cursor freelist_head;
-    uint8_t table_count;
+    u8 table_count;
     superblock_table_desc tables[STORE_TABLES_MAX];
 } sprawl_superblock;
 
@@ -77,26 +77,26 @@ typedef struct {
     sprawl_cache *c;
     sprawl_freelist f;
     sprawl_tree trees[STORE_TABLES_MAX];
-    uint8_t table_count;
-    uint8_t doc_id[16];
-    uint64_t seq_num;
+    u8 table_count;
+    u8 doc_id[16];
+    u64 seq_num;
 
-    uint8_t state;      // StoreState
+    u8 state;      // StoreState
     SprawlResult error;
 
     sprawl_superblock next;
     sprawl_superblock committed;
     bool has_committed;
-    uint8_t sb[PAGE_SIZE_BYTES];
+    u8 sb[PAGE_SIZE_BYTES];
 } sprawl_store;
 
 // NOTE: create does not write page 0, only page 1; the file must be new or truncated.
 SprawlResult store_create(sprawl_store *s, sprawl_cache *c, const sprawl_table *tables, 
-                          uint8_t table_count, const uint8_t doc_id[16]);
+                          u8 table_count, const u8 doc_id[16]);
 
 // NOTE: if open fails, the store must be zeroed to try again.
 SprawlResult store_open(sprawl_store *s, sprawl_cache *c, const sprawl_table *tables, 
-                        uint8_t table_count);
+                        u8 table_count);
 
 SprawlResult store_persist(sprawl_store *s);
 sprawl_alloc store_alloc(sprawl_store *s);

@@ -11,7 +11,7 @@
 #include <nmmintrin.h>
 #endif
 
-void page_header_read(const uint8_t *page, sprawl_page_header *header) {
+void page_header_read(const u8 *page, sprawl_page_header *header) {
     // skip the checksum 
     header->kind = page[4];
     header->table = page[5];
@@ -22,7 +22,7 @@ void page_header_read(const uint8_t *page, sprawl_page_header *header) {
     header->generation = get_u64le(page + 24);
 }
 
-void page_header_write(uint8_t *page, const sprawl_page_header *header) {
+void page_header_write(u8 *page, const sprawl_page_header *header) {
     // kind must be a valid PageKind value
     CHECK(header->kind >= PageKind_Superblock && header->kind <= PageKind_Leaf);
     // branch pages must have a level > 0
@@ -40,21 +40,21 @@ void page_header_write(uint8_t *page, const sprawl_page_header *header) {
     put_u64le(page + 24, header->generation);
 }
 
-void page_checksum_write(uint8_t *page) {
-    uint32_t checksum = crc32c(page + 4, (PAGE_SIZE_BYTES - 4));
+void page_checksum_write(u8 *page) {
+    u32 checksum = crc32c(page + 4, (PAGE_SIZE_BYTES - 4));
     put_u32le(page, checksum);
 }
 
-SprawlResult page_checksum_verify(const uint8_t *page) {
-    uint32_t checksum = crc32c(page + 4, (PAGE_SIZE_BYTES - 4));
+SprawlResult page_checksum_verify(const u8 *page) {
+    u32 checksum = crc32c(page + 4, (PAGE_SIZE_BYTES - 4));
     if (get_u32le(page) != checksum) {
         return SprawlResult_Corrupt;
     }
     return SprawlResult_OK;
 }
 
-SprawlResult page_header_verify(const uint8_t *page, uint64_t page_num, PageKind kind,
-                                uint8_t table, uint64_t generation_max) {
+SprawlResult page_header_verify(const u8 *page, u64 page_num, PageKind kind,
+                                u8 table, u64 generation_max) {
     CHECK(kind != PageKind_Invalid);
 
     sprawl_page_header header;
@@ -73,14 +73,14 @@ SprawlResult page_header_verify(const uint8_t *page, uint64_t page_num, PageKind
 
     // check: reserved bytes must be zero
     if (page[7] != 0) return SprawlResult_Corrupt;
-    for (uint8_t i = 10; i < 16; i++) {
+    for (u8 i = 10; i < 16; i++) {
         if (page[i] != 0) return SprawlResult_Corrupt;
     }
 
     return SprawlResult_OK;
 }
 
-static const uint32_t crc_tables[8][256] =  {
+static const u32 crc_tables[8][256] =  {
     {
         0x00000000, 0xF26B8303, 0xE13B70F7, 0x1350F3F4, 0xC79A971F, 0x35F1141C, 0x26A1E7E8, 0xD4CA64EB, 0x8AD958CF, 0x78B2DBCC, 0x6BE22838, 0x9989AB3B, 0x4D43CFD0, 0xBF284CD3, 0xAC78BF27, 0x5E133C24, 
         0x105EC76F, 0xE235446C, 0xF165B798, 0x030E349B, 0xD7C45070, 0x25AFD373, 0x36FF2087, 0xC494A384, 0x9A879FA0, 0x68EC1CA3, 0x7BBCEF57, 0x89D76C54, 0x5D1D08BF, 0xAF768BBC, 0xBC267848, 0x4E4DFB4B, 
@@ -227,13 +227,13 @@ static const uint32_t crc_tables[8][256] =  {
     }
 };
 
-uint32_t crc32c_sw(const uint8_t *data, size_t size) {
-    const uint32_t (*t)[256] = crc_tables;
-    uint32_t crc = 0xFFFFFFFF;
+u32 crc32c_sw(const u8 *data, size_t size) {
+    const u32 (*t)[256] = crc_tables;
+    u32 crc = 0xFFFFFFFF;
     size_t i = 0;
     for (; i + 8 <= size; i += 8) {
-        uint32_t lo = get_u32le(data + i) ^ crc;
-        uint32_t hi = get_u32le(data + i + 4);
+        u32 lo = get_u32le(data + i) ^ crc;
+        u32 hi = get_u32le(data + i + 4);
         crc = t[7][lo & 0xFF] ^ t[6][(lo >> 8) & 0xFF] ^ t[5][(lo >> 16) & 0xFF] ^ t[4][lo >> 24]
             ^ t[3][hi & 0xFF] ^ t[2][(hi >> 8) & 0xFF] ^ t[1][(hi >> 16) & 0xFF] ^ t[0][hi >> 24];
     }
@@ -244,13 +244,13 @@ uint32_t crc32c_sw(const uint8_t *data, size_t size) {
 }
 
 #ifdef SPRAWL_CRC_HARDWARE
-uint32_t crc32c_hw(const uint8_t *data, size_t size) {
-    uint64_t crc = 0xFFFFFFFF;
+u32 crc32c_hw(const u8 *data, size_t size) {
+    u64 crc = 0xFFFFFFFF;
     size_t i = 0; 
     for (; i + 8 <= size; i += 8) {
         crc = _mm_crc32_u64(crc, get_u64le(data + i));
     }
-    uint32_t crc32 = (uint32_t)crc;
+    u32 crc32 = (u32)crc;
     for (; i < size; i++) {
         crc32 = _mm_crc32_u8(crc32, data[i]);
     }
@@ -259,7 +259,7 @@ uint32_t crc32c_hw(const uint8_t *data, size_t size) {
 }
 #endif
 
-uint32_t crc32c(const uint8_t *data, size_t size) {
+u32 crc32c(const u8 *data, size_t size) {
 #ifdef SPRAWL_CRC_HARDWARE
     return crc32c_hw(data, size);
 #else 

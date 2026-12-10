@@ -25,43 +25,43 @@ _Static_assert(FL_CAP >= 2, "list page must hold at least 2 entries");
 #define FL_RESERVE(T) ((T) + 2 * FL_OVERFLOW(T) + 4)
 
 typedef struct {
-    uint64_t page;      // 0 = none (end of chain)
-    uint32_t remaining;
+    u64 page;      // 0 = none (end of chain)
+    u32 remaining;
 } fl_cursor;
     
 typedef struct {
     sprawl_cache *c;
     fl_cursor    src;           // list suffix as of the last advancement
     fl_cursor    copy;          // COW'd head of `src`; pages freed in this advancement are written here (or to overflow if full)
-    uint32_t     usable;        // [0, usable) entries in `copy` that can be re-allocated this advancement
+    u32     usable;        // [0, usable) entries in `copy` that can be re-allocated this advancement
 
     // the overflow list holds any frees that `copy` can't accommodate. this list is 
     // allocated on-demand, and is empty otherwise. at the end of an advancement, if this 
     // list is non-empty, its head becomes the new `src`.
-    uint64_t     overflow_tail; // this page's link points to `copy`, so we need to hold a reference to keep it updated
+    u64     overflow_tail; // this page's link points to `copy`, so we need to hold a reference to keep it updated
     fl_cursor    overflow_head; 
 
-    uint64_t     page_count;    // total logical file size (maximum valid page number + 1)
+    u64     page_count;    // total logical file size (maximum valid page number + 1)
 } sprawl_freelist;
 
 typedef struct {
     fl_cursor current;
-    uint32_t hops;
-    uint64_t entries;
+    u32 hops;
+    u64 entries;
     bool started;
     bool waiting;
 } freelist_check_state;
 
 // validates the freelist cursor is either empty, or valid
-bool fl_cursor_verify(fl_cursor c, uint64_t page_count);
+bool fl_cursor_verify(fl_cursor c, u64 page_count);
 
 // computes the number of freelist pages needed to support the given tree reservation count,
 // then pins and validates the pages in the cache. in the worst case, all pages reserved may
 // be freed during the operation, so the number of freelist pages prepared is the upper bound.
 // returns the underlying error if pinning fails, or OK if successful.
-SprawlResult freelist_prepare(sprawl_freelist *f, uint32_t tree_reservations);
+SprawlResult freelist_prepare(sprawl_freelist *f, u32 tree_reservations);
 
-SprawlResult freelist_init(sprawl_freelist *f, sprawl_cache *c, fl_cursor head, uint64_t page_count);
+SprawlResult freelist_init(sprawl_freelist *f, sprawl_cache *c, fl_cursor head, u64 page_count);
 
 // returns the current head of the freelist (src, copy, or overflow_head)
 fl_cursor freelist_head(const sprawl_freelist *f);
@@ -78,8 +78,8 @@ void freelist_advance(sprawl_freelist *f);
 // the freelist until check returns a value that is not Pending.
 // must not be called mid-step; check manages its own reservations, pinning, and unpinning
 SprawlResult freelist_check(sprawl_freelist *f, freelist_check_state *s, 
-                            void (*visit)(void *ctx, uint64_t page_num), 
-                            void *ctx, uint64_t *entries_out);
+                            void (*visit)(void *ctx, u64 page_num), 
+                            void *ctx, u64 *entries_out);
 
 sprawl_alloc freelist_alloc(sprawl_freelist *f);
 

@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "result.h"
+#include "sprawl_types.h"
 
 /**
 *   PAGE HEADER FORMAT 
@@ -24,7 +25,7 @@
 */ 
 #define PAGE_HEADER_SIZE_BYTES 32 
 
-#define PAGE_LEVEL(n) (uint8_t)(*((n)+6))
+#define PAGE_LEVEL(n) (u8)(*((n)+6))
 #define PAGE_COUNT(n) (get_u16le((n) + 8))
 #define PAGE_PAGENUM(n) (get_u64le((n) + 16))
 #define PAGE_GENERATION(n) (get_u64le((n) + 24))
@@ -38,28 +39,28 @@ typedef enum {
 } PageKind;
 
 typedef struct {
-    uint8_t kind;
-    uint8_t table;
-    uint8_t level;
-    uint16_t count;
-    uint64_t page_num;
-    uint64_t generation;
+    u8 kind;
+    u8 table;
+    u8 level;
+    u16 count;
+    u64 page_num;
+    u64 generation;
 } sprawl_page_header;
 
-void page_header_read(const uint8_t *page, sprawl_page_header *header);
-void page_header_write(uint8_t *page, const sprawl_page_header *header);
+void page_header_read(const u8 *page, sprawl_page_header *header);
+void page_header_write(u8 *page, const sprawl_page_header *header);
 
-void page_checksum_write(uint8_t *page);
+void page_checksum_write(u8 *page);
 
-SprawlResult page_checksum_verify(const uint8_t *page);
-SprawlResult page_header_verify(const uint8_t *page, uint64_t page_num, PageKind kind,
-                                uint8_t table, uint64_t generation_max);
+SprawlResult page_checksum_verify(const u8 *page);
+SprawlResult page_header_verify(const u8 *page, u64 page_num, PageKind kind,
+                                u8 table, u64 generation_max);
 
-uint32_t crc32c_sw(const uint8_t *data, size_t size);
+u32 crc32c_sw(const u8 *data, size_t size);
 #ifdef SPRAWL_CRC_HARDWARE
-uint32_t crc32c_hw(const uint8_t *data, size_t size);
+u32 crc32c_hw(const u8 *data, size_t size);
 #endif // SPRAWL_CRC_HARDWARE
 
-uint32_t crc32c(const uint8_t *data, size_t size);
+u32 crc32c(const u8 *data, size_t size);
 
 #endif // SPRAWL_PAGE_H_

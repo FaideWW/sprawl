@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include "sprawl_types.h"
 #include "tests.h"
 #include "test_posix_file_io.h"
 
@@ -11,7 +12,7 @@ _Noreturn void sprawl_panic(const char *file, int line, const char *cond) {
 }
 
 int main (int argc, char **argv) {
-    uint64_t seed = argc > 1 ? strtoull(argv[1], NULL, 10) : (uint64_t)time(NULL);
+    u64 seed = argc > 1 ? strtoull(argv[1], NULL, 10) : (u64)time(NULL);
     printf("seed %" PRIu64 "\n", seed);
     TIMED(test_pfio(seed));
     printf("ok\n");

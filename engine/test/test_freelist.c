@@ -20,7 +20,7 @@ _Static_assert(TEST_CACHE_SLOTS_MAX >= STORE_CACHE_SLOTS_MIN, "arrays too small 
 #define CHAIN_STEPS (4 * FL_CAP / (STEP_ALLOCS_MAX + STEP_FREES_MAX) + 1)
 
 static sprawl_cache_slot slots[TEST_CACHE_SLOTS_MAX];
-static uint8_t pages[TEST_CACHE_SLOTS_MAX][PAGE_SIZE_BYTES];
+static u8 pages[TEST_CACHE_SLOTS_MAX][PAGE_SIZE_BYTES];
 static sprawl_freelist f;
 static sprawl_cache c;
 static mem_io m;
@@ -28,8 +28,8 @@ static sprawl_alloc a;
 
 static bool allocated[MEM_IO_PAGES_MAX];
 static bool freed_in_advancement[MEM_IO_PAGES_MAX];
-static uint64_t in_use[MEM_IO_PAGES_MAX];
-static uint32_t in_use_count;
+static u64 in_use[MEM_IO_PAGES_MAX];
+static u32 in_use_count;
 static bool seen[MEM_IO_PAGES_MAX];
 
 static void advance(void) {
@@ -43,8 +43,8 @@ static void advance(void) {
     memset(freed_in_advancement, 0, sizeof(freed_in_advancement));
 }
 
-static uint8_t *page_new(uint64_t page_num) {
-    uint8_t *page = cache_pin_new(&c, page_num);
+static u8 *page_new(u64 page_num) {
+    u8 *page = cache_pin_new(&c, page_num);
     sprawl_page_header h = {
         .kind = PageKind_Leaf,
         .table = TEST_TABLE,
@@ -60,10 +60,10 @@ static uint8_t *page_new(uint64_t page_num) {
 }
 
 // randomly frees and allocates pages
-static void step(uint64_t *rng, uint32_t allocs, uint32_t frees) {
+static void step(u64 *rng, u32 allocs, u32 frees) {
     CHECK(allocs <= STEP_ALLOCS_MAX);
     CHECK(frees <= STEP_FREES_MAX && frees <= in_use_count);
-    uint32_t t = (allocs > (frees + 1) / 2) ? allocs : (frees + 1) / 2;
+    u32 t = (allocs > (frees + 1) / 2) ? allocs : (frees + 1) / 2;
 
     SprawlResult r;
     RUN(&c, r, cache_reserve(&c, FL_RESERVE(t) + allocs + frees));
@@ -71,27 +71,27 @@ static void step(uint64_t *rng, uint32_t allocs, uint32_t frees) {
     RUN(&c, r, freelist_prepare(&f, t));
     CHECK(r == SprawlResult_OK);
 
-    uint8_t *to_free[STEP_FREES_MAX];
-    for (uint32_t i = 0; i < frees; i++) {
-        uint32_t idx = (uint32_t)(rng_next(rng) % in_use_count);
-        uint64_t page_num = in_use[idx];
+    u8 *to_free[STEP_FREES_MAX];
+    for (u32 i = 0; i < frees; i++) {
+        u32 idx = (u32)(rng_next(rng) % in_use_count);
+        u64 page_num = in_use[idx];
         in_use[idx] = in_use[--in_use_count];
         RUN(&c, r, cache_pin(&c, page_num, PageKind_Leaf, TEST_TABLE, &to_free[i]));
         CHECK(r == SprawlResult_OK);
     }
 
-    uint32_t step_allocs = 0;
-    uint32_t step_frees = 0;
+    u32 step_allocs = 0;
+    u32 step_frees = 0;
 
     while (step_allocs < allocs || step_frees < frees) {
-        uint32_t op = rng_next(rng) % 2;
+        u32 op = rng_next(rng) % 2;
         if (step_allocs == allocs) op = 1;
         if (step_frees == frees) op = 0;
 
         switch (op) {
             case 0: {
                 // alloc
-                uint64_t new_page_num = a.alloc_page(a.ctx);
+                u64 new_page_num = a.alloc_page(a.ctx);
                 CHECK(new_page_num >= 2 && new_page_num < f.page_count);
                 CHECK(!allocated[new_page_num]);
                 CHECK(!freed_in_advancement[new_page_num]);
@@ -100,8 +100,8 @@ static void step(uint64_t *rng, uint32_t allocs, uint32_t frees) {
             } break;
             case 1: {
                 // free
-                uint8_t *page = to_free[step_frees++];
-                uint64_t page_num = PAGE_PAGENUM(page);
+                u8 *page = to_free[step_frees++];
+                u64 page_num = PAGE_PAGENUM(page);
                 cache_drop(&c, page);
                 a.free_page(a.ctx, page_num);
                 allocated[page_num] = false;
@@ -113,7 +113,7 @@ static void step(uint64_t *rng, uint32_t allocs, uint32_t frees) {
     cache_unpin_all(&c);
 }
 
-static void test_fl_init(uint64_t *rng) {
+static void test_fl_init(u64 *rng) {
     mem_io_init(&m, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
     sprawl_io io = mem_io_adapter(&m);
     cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, io);
@@ -125,32 +125,32 @@ static void test_fl_init(uint64_t *rng) {
     in_use_count = 0;
 }
 
-static void visit(void *ctx, uint64_t page_num) {
-    uint64_t *visits = ctx;
+static void visit(void *ctx, u64 page_num) {
+    u64 *visits = ctx;
     CHECK(page_num < MEM_IO_PAGES_MAX);
     CHECK(!seen[page_num]);
     seen[page_num] = true;
     if (visits) (*visits)++;
 }
 
-static void test_freelist_random(uint64_t *rng) {
+static void test_freelist_random(u64 *rng) {
     test_fl_init(rng);
-    for (uint32_t i = 0; i < 20000; i++) {
+    for (u32 i = 0; i < 20000; i++) {
         bool growing = (i / 1000) % 2 == 0;
-        uint32_t frees_max = growing ? STEP_ALLOCS_MAX / 2 : STEP_FREES_MAX;
+        u32 frees_max = growing ? STEP_ALLOCS_MAX / 2 : STEP_FREES_MAX;
 
-        uint32_t allocs = (uint32_t)(rng_next(rng) % (STEP_ALLOCS_MAX + 1));
-        uint32_t frees = (uint32_t)(rng_next(rng) % (frees_max + 1));
+        u32 allocs = (u32)(rng_next(rng) % (STEP_ALLOCS_MAX + 1));
+        u32 frees = (u32)(rng_next(rng) % (frees_max + 1));
         if (frees > in_use_count) frees = in_use_count;
         step(rng, allocs, frees);
-        uint64_t entries;
+        u64 entries;
         memset(seen, 0, sizeof(seen));
         SprawlResult r;
         freelist_check_state s = {0};
         RUN(f.c, r, freelist_check(&f, &s, visit, NULL, &entries));
         CHECK(r == SprawlResult_OK);
 
-        for (uint32_t j = 2; j < f.page_count; j++) {
+        for (u32 j = 2; j < f.page_count; j++) {
             CHECK(seen[j] != allocated[j]);
         }
         
@@ -161,37 +161,37 @@ static void test_freelist_random(uint64_t *rng) {
 }
 
 // checks the partition and returns the length of the freelist (number of list pages)
-static uint64_t check_partition(void) {
-    uint64_t entries;
-    uint64_t visits = 0;
+static u64 check_partition(void) {
+    u64 entries;
+    u64 visits = 0;
     memset(seen, 0, sizeof(seen));
     SprawlResult r;
     freelist_check_state s = {0};
     RUN(f.c, r, freelist_check(&f, &s, visit, &visits, &entries));
     CHECK(r == SprawlResult_OK);
-    for (uint64_t n = 2; n < f.page_count; n++) CHECK(seen[n] != allocated[n]);
+    for (u64 n = 2; n < f.page_count; n++) CHECK(seen[n] != allocated[n]);
     // every list page and every entry is visited, so subtracting entries from 
     // total visits gives you the number of list pages
     return visits - entries; 
 }
 
-static void alloc_n(uint64_t *rng, uint32_t n) {
+static void alloc_n(u64 *rng, u32 n) {
     while (n > 0) {
-        uint32_t k = n < STEP_ALLOCS_MAX ? n : STEP_ALLOCS_MAX;
+        u32 k = n < STEP_ALLOCS_MAX ? n : STEP_ALLOCS_MAX;
         step(rng, k, 0);
         n -= k;
     }
 }
 
-static void free_n(uint64_t *rng, uint32_t n) {
+static void free_n(u64 *rng, u32 n) {
     while (n > 0) {
-        uint32_t k = n < STEP_FREES_MAX ? n : STEP_FREES_MAX;
+        u32 k = n < STEP_FREES_MAX ? n : STEP_FREES_MAX;
         step(rng, 0, k);
         n -= k;
     }
 }
 
-static void test_freelist_empty_chain(uint64_t *rng) {
+static void test_freelist_empty_chain(u64 *rng) {
     test_fl_init(rng);
     step(rng, 1, 0);
     step(rng, 0, 1); // free into an empty list 
@@ -201,21 +201,21 @@ static void test_freelist_empty_chain(uint64_t *rng) {
     check_partition();
     advance();
 
-    uint64_t page_count = f.page_count;
+    u64 page_count = f.page_count;
     step(rng, 1, 0);
     CHECK(in_use[in_use_count - 1] < page_count);
     check_partition();
 }
 
-static void test_freelist_full_head(uint64_t *rng) {
+static void test_freelist_full_head(u64 *rng) {
     test_fl_init(rng);
     alloc_n(rng, FL_CAP + 1);
     free_n(rng, FL_CAP - 1);
     advance();
 
-    uint64_t page_count = f.page_count;
+    u64 page_count = f.page_count;
     step(rng, 0, 1); 
-    uint64_t list_pages = check_partition();
+    u64 list_pages = check_partition();
     CHECK(list_pages == 1);
     CHECK(freelist_head(&f).remaining == FL_CAP); // the list head is full
     list_pages = check_partition();
@@ -227,7 +227,7 @@ static void test_freelist_full_head(uint64_t *rng) {
     check_partition();
 }
 
-static void one_entry_head(uint64_t *rng) {
+static void one_entry_head(u64 *rng) {
     test_fl_init(rng);
     alloc_n(rng, 3);
     advance();
@@ -235,7 +235,7 @@ static void one_entry_head(uint64_t *rng) {
     advance();
 }
 
-static void test_freelist_one_entry_head(uint64_t *rng) {
+static void test_freelist_one_entry_head(u64 *rng) {
     one_entry_head(rng);
     step(rng, 0, 1);
     step(rng, 1, 0);
@@ -245,7 +245,7 @@ static void test_freelist_one_entry_head(uint64_t *rng) {
     check_partition();
     advance();
 
-    uint64_t page_count = f.page_count;
+    u64 page_count = f.page_count;
     step(rng, 1, 0);
     // after the advancement, the two freed pages are now usable, so allocing reclaims one 
     // of them.
@@ -263,25 +263,25 @@ static void test_freelist_one_entry_head(uint64_t *rng) {
     check_partition();
 }
 
-static void disk_write(uint8_t *page) {
+static void disk_write(u8 *page) {
     page_checksum_write(page);
-    uint64_t page_num = PAGE_PAGENUM(page);
+    u64 page_num = PAGE_PAGENUM(page);
     memcpy(m.pages[page_num], page, PAGE_SIZE_BYTES);
     memcpy(m.flushed[page_num], m.pages[page_num], PAGE_SIZE_BYTES);
 }
 
 // writes a list of `length` one-entry pages, and `leaves` in-use pages.
-static void chain_build(uint64_t *rng, uint32_t length, uint32_t leaves) {
+static void chain_build(u64 *rng, u32 length, u32 leaves) {
     CHECK(length > 0);
     test_fl_init(rng);
-    uint64_t list = 2;
-    uint64_t entries = list + length;
-    uint64_t leaf = entries + length;
-    uint64_t page_count = leaf + leaves;
+    u64 list = 2;
+    u64 entries = list + length;
+    u64 leaf = entries + length;
+    u64 page_count = leaf + leaves;
     CHECK(page_count <= MEM_IO_PAGES_MAX);
 
-    uint8_t page[PAGE_SIZE_BYTES];
-    for (uint32_t i = 0; i < length; i++) {
+    u8 page[PAGE_SIZE_BYTES];
+    for (u32 i = 0; i < length; i++) {
         memset(page, 0, sizeof(page));
         sprawl_page_header h = {
             .kind = PageKind_Freelist,
@@ -301,7 +301,7 @@ static void chain_build(uint64_t *rng, uint32_t length, uint32_t leaves) {
         disk_write(page);
     }
 
-    for (uint32_t i = 0; i < leaves; i++) {
+    for (u32 i = 0; i < leaves; i++) {
         memset(page, 0, sizeof(page));
         sprawl_page_header h = {
             .kind = PageKind_Leaf,
@@ -320,14 +320,14 @@ static void chain_build(uint64_t *rng, uint32_t length, uint32_t leaves) {
     CHECK(freelist_init(&f, &c, (fl_cursor){ list, 1 }, page_count) == SprawlResult_OK);
 }
 
-static void test_freelist_worstcase_prepare(uint64_t *rng) {
-    uint32_t length = CHAIN_STEPS * (STEP_ALLOCS_MAX + 1) + FL_RESERVE(STEP_ALLOCS_MAX);
-    uint32_t leaves = CHAIN_STEPS * (STEP_FREES_MAX - STEP_ALLOCS_MAX) + STEP_ALLOCS_MAX;
+static void test_freelist_worstcase_prepare(u64 *rng) {
+    u32 length = CHAIN_STEPS * (STEP_ALLOCS_MAX + 1) + FL_RESERVE(STEP_ALLOCS_MAX);
+    u32 leaves = CHAIN_STEPS * (STEP_FREES_MAX - STEP_ALLOCS_MAX) + STEP_ALLOCS_MAX;
     chain_build(rng, length, leaves);
     CHECK(check_partition() == length);
     check_partition();
 
-    for (uint32_t i = 0; i < CHAIN_STEPS; i++) {
+    for (u32 i = 0; i < CHAIN_STEPS; i++) {
         step(rng, STEP_ALLOCS_MAX, STEP_FREES_MAX);
         check_partition();
     }
@@ -345,30 +345,30 @@ static SprawlResult prepare_one(void) {
 }
 
 // no-op visit callback
-static void visit_any(void *ctx, uint64_t page_num) {
+static void visit_any(void *ctx, u64 page_num) {
     (void)ctx;
     (void)page_num;
 }
 
 static SprawlResult check_list(void) {
-    uint64_t entries;
+    u64 entries;
     freelist_check_state s = {0};
     SprawlResult r;
     RUN(f.c, r, freelist_check(&f, &s, visit_any, NULL, &entries));
     return r;
 }
 
-static uint8_t corrupt_page[PAGE_SIZE_BYTES];
+static u8 corrupt_page[PAGE_SIZE_BYTES];
 
-static uint8_t *chain_copy(uint64_t *rng, uint64_t page_num) {
+static u8 *chain_copy(u64 *rng, u64 page_num) {
     chain_build(rng, 3, 0);
     memcpy(corrupt_page, m.pages[page_num], PAGE_SIZE_BYTES);
     return corrupt_page;
 }
 
 // corrupted list pages with valid checksums are rejected
-static void test_freelist_corrupt(uint64_t *rng) {
-    uint8_t *page;
+static void test_freelist_corrupt(u64 *rng) {
+    u8 *page;
     sprawl_page_header h;
 
     // case 1: entry below the first usable page
@@ -422,7 +422,7 @@ static void test_freelist_corrupt(uint64_t *rng) {
 
 }
 
-void test_freelist(uint64_t seed) {
+void test_freelist(u64 seed) {
     TIMED(test_freelist_random(&seed));
     TIMED(test_freelist_empty_chain(&seed));
     TIMED(test_freelist_full_head(&seed));

@@ -10,10 +10,10 @@
 
 static mem_io m;
 
-static void mem_io_test_smoke(uint64_t *rng) {
+static void mem_io_test_smoke(u64 *rng) {
     mem_io_init(&m, MEM_IO_PAGES_MAX, *rng, MemIOMode_InOrder);
     sprawl_io io = mem_io_adapter(&m);
-    uint8_t page[PAGE_SIZE_BYTES];
+    u8 page[PAGE_SIZE_BYTES];
     for (size_t i = 0; i < sizeof(page); i++) {
         page[i] = i % 2;
     }
@@ -25,7 +25,7 @@ static void mem_io_test_smoke(uint64_t *rng) {
         .tag = 0,
     };
 
-    uint8_t io_page[PAGE_SIZE_BYTES];
+    u8 io_page[PAGE_SIZE_BYTES];
     memcpy(io_page, m.pages[0], PAGE_SIZE_BYTES);
 
     io.submit(io.ctx, &r);
@@ -38,7 +38,7 @@ static void mem_io_test_smoke(uint64_t *rng) {
     CHECK(c.result == SprawlResult_OK);
     CHECK(memcmp(m.pages[0], page, PAGE_SIZE_BYTES) == 0);
 
-    for (uint32_t i = 1; i < 4; i++) {
+    for (u32 i = 1; i < 4; i++) {
         r = (sprawl_io_request){
             .op = IoOp_Write,
             .page_num = i,
@@ -56,7 +56,7 @@ static void mem_io_test_smoke(uint64_t *rng) {
     CHECK(io.complete(io.ctx, c2, 3) == 2);
     CHECK(c2[0].tag == 2 && c2[1].tag == 3);
 
-    uint8_t readback[PAGE_SIZE_BYTES] = {0};
+    u8 readback[PAGE_SIZE_BYTES] = {0};
     r = (sprawl_io_request){
         .op = IoOp_Read,
         .page_num = 0,
@@ -74,6 +74,6 @@ static void mem_io_test_smoke(uint64_t *rng) {
 
 }
 
-void test_mem_io(uint64_t seed) {
+void test_mem_io(u64 seed) {
     TIMED(mem_io_test_smoke(&seed));
 }

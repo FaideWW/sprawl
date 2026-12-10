@@ -17,31 +17,31 @@
 
 _Static_assert(INITIAL_PAGES >= STORE_CACHE_SLOTS_MIN, "must initialize enough pages to fill the whole cache");
 
-static uint8_t model[MEM_IO_PAGES_MAX][PAGE_SIZE_BYTES]; // expected bytes table
-static uint64_t live[MEM_IO_PAGES_MAX];                  // page numbers
-static uint32_t live_count;
-static uint64_t next_page;
+static u8 model[MEM_IO_PAGES_MAX][PAGE_SIZE_BYTES]; // expected bytes table
+static u64 live[MEM_IO_PAGES_MAX];                  // page numbers
+static u32 live_count;
+static u64 next_page;
 
 static sprawl_cache_slot slots[STORE_CACHE_SLOTS_MIN];
-static uint8_t pages[STORE_CACHE_SLOTS_MIN][PAGE_SIZE_BYTES]; 
+static u8 pages[STORE_CACHE_SLOTS_MIN][PAGE_SIZE_BYTES]; 
 static sprawl_cache c;
 static mem_io m;
 
-static void test_cache_init(uint64_t *rng) {
+static void test_cache_init(u64 *rng) {
     mem_io_init(&m, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
-    for (uint32_t i = 0; i < INITIAL_PAGES; i++) {
+    for (u32 i = 0; i < INITIAL_PAGES; i++) {
         sprawl_page_header h = {
             .kind = PageKind_Leaf,
             .table = 1,
             .level = 0,
             .count = 50,
-            .page_num = (uint64_t)i,
+            .page_num = (u64)i,
             .generation = 1,
         };
         page_header_write(m.pages[i], &h);
 
-        for (uint32_t j = PAGE_HEADER_SIZE_BYTES; j < PAGE_SIZE_BYTES; j++) {
-            m.pages[i][j] = (uint8_t)rng_next(rng);
+        for (u32 j = PAGE_HEADER_SIZE_BYTES; j < PAGE_SIZE_BYTES; j++) {
+            m.pages[i][j] = (u8)rng_next(rng);
         }
 
         page_checksum_write(m.pages[i]);
@@ -50,7 +50,7 @@ static void test_cache_init(uint64_t *rng) {
         memcpy(m.flushed[i], m.pages[i], PAGE_SIZE_BYTES);
     }
 
-    for (uint32_t i = 0; i < INITIAL_PAGES; i++) {
+    for (u32 i = 0; i < INITIAL_PAGES; i++) {
         live[i] = i;
     }
 
@@ -62,7 +62,7 @@ static void test_cache_init(uint64_t *rng) {
     c.generation = 2;
 }
 
-static void modify(uint8_t *page, uint64_t *rng) {
+static void modify(u8 *page, u64 *rng) {
     sprawl_page_header h;
     page_header_read(page, &h);
     if (h.generation < c.generation) {
@@ -74,13 +74,13 @@ static void modify(uint8_t *page, uint64_t *rng) {
         cache_mark_dirty(&c, page);
     }
 
-    page[PAGE_HEADER_SIZE_BYTES + rng_next(rng) % (PAGE_SIZE_BYTES - PAGE_HEADER_SIZE_BYTES)] = (uint8_t)rng_next(rng);
+    page[PAGE_HEADER_SIZE_BYTES + rng_next(rng) % (PAGE_SIZE_BYTES - PAGE_HEADER_SIZE_BYTES)] = (u8)rng_next(rng);
     memcpy(model[h.page_num], page, PAGE_SIZE_BYTES);
 }
 
-static uint8_t *page_create(uint64_t *rng) {
-    uint8_t *page = cache_pin_new(&c, next_page);
-    for (uint32_t j = 0; j < PAGE_SIZE_BYTES; j++) {
+static u8 *page_create(u64 *rng) {
+    u8 *page = cache_pin_new(&c, next_page);
+    for (u32 j = 0; j < PAGE_SIZE_BYTES; j++) {
         CHECK(page[j] == 0x00);
     }
 
@@ -95,8 +95,8 @@ static uint8_t *page_create(uint64_t *rng) {
 
     page_header_write(page, &h);
 
-    for (uint32_t j = PAGE_HEADER_SIZE_BYTES; j < PAGE_SIZE_BYTES; j++) {
-        page[j] = (uint8_t)rng_next(rng);
+    for (u32 j = PAGE_HEADER_SIZE_BYTES; j < PAGE_SIZE_BYTES; j++) {
+        page[j] = (u8)rng_next(rng);
     }
 
     memcpy(model[next_page], page, PAGE_SIZE_BYTES);
@@ -105,35 +105,35 @@ static uint8_t *page_create(uint64_t *rng) {
     return page;
 }
 
-static void test_cache_random(uint64_t *rng) {
+static void test_cache_random(u64 *rng) {
     _Static_assert(PINS_MAX + NEWS_MAX <= STORE_CACHE_SLOTS_MIN, "step must fit in the cache");
     test_cache_init(rng);
 
-    for (uint32_t step = 0; step < 700; step++) {
-        uint64_t picked[PINS_MAX];
-        uint32_t picked_count = (rng_next(rng) % PINS_MAX) + 1;
+    for (u32 step = 0; step < 700; step++) {
+        u64 picked[PINS_MAX];
+        u32 picked_count = (rng_next(rng) % PINS_MAX) + 1;
 
-        for (uint32_t i = 0; i < picked_count; i++) {
+        for (u32 i = 0; i < picked_count; i++) {
             picked[i] = live[rng_next(rng) % live_count];
         }
 
-        uint32_t distinct = 0;
-        for (uint32_t i = 0; i < picked_count; i++) {
+        u32 distinct = 0;
+        for (u32 i = 0; i < picked_count; i++) {
             bool seen = false;
-            for (uint32_t j = 0; j < i; j++) {
+            for (u32 j = 0; j < i; j++) {
                 if (picked[j] == picked[i]) seen = true;
             }
             if (!seen) distinct++;
         }
         
         SprawlResult r;
-        uint32_t new_count = (uint32_t)(rng_next(rng) % (NEWS_MAX + 1));
+        u32 new_count = (u32)(rng_next(rng) % (NEWS_MAX + 1));
         RUN(&c, r, cache_reserve(&c, distinct + new_count));
         CHECK(r == SprawlResult_OK);
 
         // prepare
-        uint8_t *pinned[PINS_MAX];
-        for (uint32_t i = 0; i < picked_count; i++) {
+        u8 *pinned[PINS_MAX];
+        for (u32 i = 0; i < picked_count; i++) {
             sprawl_page_header h;
             page_header_read(model[picked[i]], &h);
             RUN(&c, r, cache_pin(&c, picked[i], h.kind, h.table, &pinned[i]));
@@ -144,13 +144,13 @@ static void test_cache_random(uint64_t *rng) {
         }
 
         // apply
-        for (uint32_t i = 0; i < picked_count; i++) {
+        for (u32 i = 0; i < picked_count; i++) {
             if (rng_next(rng) % 10 < 5) {
                 modify(pinned[i], rng);
             }
         }
 
-        for (uint32_t i = 0; i < new_count; i++) {
+        for (u32 i = 0; i < new_count; i++) {
             page_create(rng);
         }
 
@@ -168,31 +168,31 @@ static void test_cache_random(uint64_t *rng) {
     }
 }
 
-static void test_cache_all_dirty(uint64_t *rng) {
+static void test_cache_all_dirty(u64 *rng) {
     test_cache_init(rng);
 
     SprawlResult r;
     RUN(&c, r, cache_reserve(&c, STORE_CACHE_SLOTS_MIN));
     CHECK(r == SprawlResult_OK);
-    for (uint32_t i = 0; i < STORE_CACHE_SLOTS_MIN; i++) {
+    for (u32 i = 0; i < STORE_CACHE_SLOTS_MIN; i++) {
         page_create(rng);
     }
 
     cache_unpin_all(&c);
 
-    uint32_t expected_writes = rng_next(rng) % STORE_CACHE_SLOTS_MIN + 1;
+    u32 expected_writes = rng_next(rng) % STORE_CACHE_SLOTS_MIN + 1;
     
     RUN(&c, r, cache_reserve(&c, expected_writes));
     CHECK(r == SprawlResult_OK);
 }
 
-static void test_cache_reserve_write_fail(uint64_t *rng) {
+static void test_cache_reserve_write_fail(u64 *rng) {
     test_cache_init(rng);
 
     SprawlResult r;
     RUN(&c, r, cache_reserve(&c, STORE_CACHE_SLOTS_MIN));
     CHECK(r == SprawlResult_OK);
-    for (uint32_t i = 0; i < STORE_CACHE_SLOTS_MIN; i++) {
+    for (u32 i = 0; i < STORE_CACHE_SLOTS_MIN; i++) {
         page_create(rng);
     }
 
@@ -204,12 +204,12 @@ static void test_cache_reserve_write_fail(uint64_t *rng) {
     RUN(&c, r, cache_reserve(&c, STORE_CACHE_SLOTS_MIN));
     CHECK(r == SprawlResult_OK);
 
-    for (uint64_t n = INITIAL_PAGES; n < next_page; n++) {
+    for (u64 n = INITIAL_PAGES; n < next_page; n++) {
         CHECK(memcmp(m.pages[n] + 4, model[n] + 4, PAGE_SIZE_BYTES - 4) == 0);
     }
 }
 
-static void test_cache_pin_read_fail(uint64_t *rng) {
+static void test_cache_pin_read_fail(u64 *rng) {
     test_cache_init(rng);
 
     SprawlResult r;
@@ -221,13 +221,13 @@ static void test_cache_pin_read_fail(uint64_t *rng) {
     sprawl_page_header h;
     page_header_read(model[0], &h);
 
-    uint8_t *page;
+    u8 *page;
     RUN(&c, r, cache_pin(&c, 0, h.kind, h.table, &page));
     CHECK(r == SprawlResult_IOError);
 
     // attempting pin on a failed page should not 
     // trigger another read
-    uint64_t reads = m.reads;
+    u64 reads = m.reads;
     RUN(&c, r, cache_pin(&c, 0, h.kind, h.table, &page));
     CHECK(r == SprawlResult_IOError);
     CHECK(m.reads == reads);
@@ -245,20 +245,20 @@ static void test_cache_pin_read_fail(uint64_t *rng) {
     CHECK(memcmp(page, model[0], PAGE_SIZE_BYTES) == 0);
 }
 
-static void test_cache_corrupted_read(uint64_t *rng) {
+static void test_cache_corrupted_read(u64 *rng) {
     test_cache_init(rng);
 
-    uint32_t corrupt_page = rng_next(rng) % INITIAL_PAGES;
+    u32 corrupt_page = rng_next(rng) % INITIAL_PAGES;
 
-    uint8_t *b = &m.pages[corrupt_page][rng_next(rng) % PAGE_SIZE_BYTES];
-    *b ^= (uint8_t)(0x01 << (rng_next(rng) % 8));
+    u8 *b = &m.pages[corrupt_page][rng_next(rng) % PAGE_SIZE_BYTES];
+    *b ^= (u8)(0x01 << (rng_next(rng) % 8));
  
     SprawlResult r;
     RUN(&c, r, cache_reserve(&c, 1));
     CHECK(r == SprawlResult_OK);
     sprawl_page_header h;
     page_header_read(model[corrupt_page], &h);
-    uint8_t *page;
+    u8 *page;
     RUN(&c, r, cache_pin(&c, corrupt_page, h.kind, h.table, &page));
     CHECK(r == SprawlResult_Corrupt);
 
@@ -276,39 +276,39 @@ static void test_cache_corrupted_read(uint64_t *rng) {
     CHECK(r == SprawlResult_Corrupt);
 }
 
-static void test_cache_drop(uint64_t *rng) {
+static void test_cache_drop(u64 *rng) {
     test_cache_init(rng);
 
     SprawlResult r;
     RUN(&c, r, cache_reserve(&c, 2));
     CHECK(r == SprawlResult_OK);
 
-    uint32_t page_num = rng_next(rng) % INITIAL_PAGES;
+    u32 page_num = rng_next(rng) % INITIAL_PAGES;
     sprawl_page_header h;
     page_header_read(model[page_num], &h);
-    uint8_t *page;
+    u8 *page;
     RUN(&c, r, cache_pin(&c, page_num, h.kind, h.table, &page));
     CHECK(r == SprawlResult_OK);
 
     cache_drop(&c, page);
 
-    uint8_t *empty_page = cache_pin_new(&c, page_num);
+    u8 *empty_page = cache_pin_new(&c, page_num);
     
-    for (uint32_t i = 0; i < PAGE_SIZE_BYTES; i++) {
+    for (u32 i = 0; i < PAGE_SIZE_BYTES; i++) {
         CHECK(empty_page[i] == 0x00);
     }
 }
 
-static void test_cache_drop_all(uint64_t *rng) {
+static void test_cache_drop_all(u64 *rng) {
     test_cache_init(rng);
 
     SprawlResult r;
     RUN(&c, r, cache_reserve(&c, STORE_CACHE_SLOTS_MIN));
     CHECK(r == SprawlResult_OK);
-    for (uint32_t i = 0; i < STORE_CACHE_SLOTS_MIN; i++) {
+    for (u32 i = 0; i < STORE_CACHE_SLOTS_MIN; i++) {
         sprawl_page_header h;
         page_header_read(model[i], &h);
-        uint8_t *page;
+        u8 *page;
         RUN(&c, r, cache_pin(&c, i, h.kind, h.table, &page));
         CHECK(r == SprawlResult_OK);
     }
@@ -316,15 +316,15 @@ static void test_cache_drop_all(uint64_t *rng) {
     cache_unpin_all(&c);
     cache_drop_all(&c);
 
-    uint64_t reads = m.reads;
-    uint32_t read_count = rng_next(rng) % STORE_CACHE_SLOTS_MIN + 1;
+    u64 reads = m.reads;
+    u32 read_count = rng_next(rng) % STORE_CACHE_SLOTS_MIN + 1;
 
     RUN(&c, r, cache_reserve(&c, read_count));
     CHECK(r == SprawlResult_OK);
-    for (uint32_t i = 0; i < read_count; i++) {
+    for (u32 i = 0; i < read_count; i++) {
         sprawl_page_header h;
         page_header_read(model[i], &h);
-        uint8_t *page;
+        u8 *page;
         RUN(&c, r, cache_pin(&c, i, h.kind, h.table, &page));
         CHECK(r == SprawlResult_OK);
     }
@@ -332,14 +332,14 @@ static void test_cache_drop_all(uint64_t *rng) {
     CHECK(m.reads - reads == read_count);
 }
 
-static void test_cache_dropped_step(uint64_t *rng) {
+static void test_cache_dropped_step(u64 *rng) {
     test_cache_init(rng);
 
     SprawlResult r;
     RUN(&c, r, cache_reserve(&c, 1));
     CHECK(r == SprawlResult_OK);
 
-    uint8_t *page;
+    u8 *page;
     r = cache_pin(&c, 0, PageKind_Leaf, 1, &page);
     CHECK(r == SprawlResult_Pending);
     cache_unpin_all(&c);
@@ -350,43 +350,43 @@ static void test_cache_dropped_step(uint64_t *rng) {
     CHECK(r == SprawlResult_OK);
 }
 
-static void test_cache_reserve_idempotency(uint64_t *rng) {
+static void test_cache_reserve_idempotency(u64 *rng) {
     test_cache_init(rng);
 
     // force all slots to be dirty
     SprawlResult r;
     RUN(&c, r, cache_reserve(&c, STORE_CACHE_SLOTS_MIN));
     CHECK(r == SprawlResult_OK);
-    for (uint32_t i = 0; i < STORE_CACHE_SLOTS_MIN; i++) {
+    for (u32 i = 0; i < STORE_CACHE_SLOTS_MIN; i++) {
         page_create(rng);
     }
     cache_unpin_all(&c);
 
-    uint32_t to_reserve = (uint32_t)(1 + rng_next(rng) % STORE_CACHE_SLOTS_MIN);
+    u32 to_reserve = (u32)(1 + rng_next(rng) % STORE_CACHE_SLOTS_MIN);
 
     CHECK(cache_reserve(&c, to_reserve) == SprawlResult_Pending);
-    uint32_t queue_len = c.in_flight;
+    u32 queue_len = c.in_flight;
 
     CHECK(cache_reserve(&c, to_reserve) == SprawlResult_Pending);
     CHECK(c.in_flight == queue_len);
     
-    uint64_t writes = m.writes;
+    u64 writes = m.writes;
     while (c.in_flight > 0) cache_poll(&c);
     CHECK(m.writes - writes == to_reserve);
     CHECK(cache_reserve(&c, to_reserve) == SprawlResult_OK);
 }
 
-static void test_cache_persist_then_crash(uint64_t *rng) {
+static void test_cache_persist_then_crash(u64 *rng) {
     test_cache_init(rng);
     
-    uint32_t n = (uint32_t)(1 + rng_next(rng) % STORE_CACHE_SLOTS_MIN);
+    u32 n = (u32)(1 + rng_next(rng) % STORE_CACHE_SLOTS_MIN);
     SprawlResult r;
     RUN(&c, r, cache_reserve(&c, n));
     CHECK(r == SprawlResult_OK);
 
-    uint64_t page_nums[STORE_CACHE_SLOTS_MIN];
-    for (uint32_t i = 0; i < n; i++) {
-        uint8_t *page = page_create(rng);
+    u64 page_nums[STORE_CACHE_SLOTS_MIN];
+    for (u32 i = 0; i < n; i++) {
+        u8 *page = page_create(rng);
         page_nums[i] = PAGE_PAGENUM(page);
     }
 
@@ -397,11 +397,11 @@ static void test_cache_persist_then_crash(uint64_t *rng) {
     CHECK(r == SprawlResult_OK);
 
     c.generation++;
-    uint32_t k = (uint32_t)(1 + rng_next(rng) % STORE_CACHE_SLOTS_MIN);
+    u32 k = (u32)(1 + rng_next(rng) % STORE_CACHE_SLOTS_MIN);
     RUN(&c, r, cache_reserve(&c, k));
     CHECK(r == SprawlResult_OK);
 
-    for (uint32_t i = 0; i < k; i++) {
+    for (u32 i = 0; i < k; i++) {
         page_create(rng);
     }
     cache_unpin_all(&c);
@@ -410,10 +410,10 @@ static void test_cache_persist_then_crash(uint64_t *rng) {
     mem_io_crash(&m, rng);
     cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, mem_io_adapter(&m));
     c.generation = 100;
-    for (uint32_t i = 0; i < n; i++) {
+    for (u32 i = 0; i < n; i++) {
         RUN(&c, r, cache_reserve(&c, 1));
         CHECK(r == SprawlResult_OK);
-        uint8_t *page;
+        u8 *page;
         RUN(&c, r, cache_pin(&c, page_nums[i], PageKind_Leaf, 1, &page));
         CHECK(r == SprawlResult_OK);
         CHECK(memcmp(page + 4, model[page_nums[i]] + 4, PAGE_SIZE_BYTES - 4) == 0);
@@ -421,7 +421,7 @@ static void test_cache_persist_then_crash(uint64_t *rng) {
     }
 }
 
-void test_cache(uint64_t seed) {
+void test_cache(u64 seed) {
     TIMED(test_cache_random(&seed));
     TIMED(test_cache_all_dirty(&seed));
     TIMED(test_cache_reserve_write_fail(&seed));

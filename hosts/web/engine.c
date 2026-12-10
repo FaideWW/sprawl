@@ -11,6 +11,7 @@
 #include "profile.h"
 #include "renderer.h"
 #include "result.h"
+#include "sprawl_types.h"
 #include "store.h"
 
 EM_JS(void, js_panic, (const char *file, int line, const char *cond), {
@@ -27,19 +28,19 @@ _Noreturn void sprawl_panic(const char *file, int line, const char *cond) {
 #define SRGB_GAMMA 2.4f
 #define SRGB_OFFSET 0.055f
 
-static uint8_t cache_pages[DOC_CACHE_SLOTS][PAGE_SIZE_BYTES];
+static u8 cache_pages[DOC_CACHE_SLOTS][PAGE_SIZE_BYTES];
 static sprawl_cache_slot cache_slots[DOC_CACHE_SLOTS];
 static sprawl_io_completion completions[DOC_CACHE_SLOTS + 2];
 static opfs_io io;
 static sprawl_cache c;
 static sprawl_store s;
 
-static uint8_t random_buf[16];
-static uint8_t doc_id[16];
+static u8 random_buf[16];
+static u8 doc_id[16];
 
-static float clear[4];
+static f32 clear[4];
 
-static float srgb_to_linear(float color) {
+static f32 srgb_to_linear(f32 color) {
     return color <= SRGB_LINEAR_CUTOFF ? color / SRGB_SLOPE : powf((color + (SRGB_OFFSET)) / (1.0f + SRGB_OFFSET), SRGB_GAMMA);
 }
 
@@ -52,24 +53,24 @@ typedef enum {
     EngineGraphics_Failed = 2,
 } EngineGraphics;
 
-static uint32_t retries;
+static u32 retries;
 static bool renderer_retry_scheduled;
 static double renderer_retry_at;
 
-static uint32_t frames_presented;
+static u32 frames_presented;
 
-void engine_init(uint32_t w, uint32_t h);
-void engine_init(uint32_t w, uint32_t h) {
+void engine_init(u32 w, u32 h);
+void engine_init(u32 w, u32 h) {
     renderer_init("#canvas", w, h);
 
-    clear[0] = srgb_to_linear((float)0x22 / (float)255.0);
-    clear[1] = srgb_to_linear((float)0x22 / (float)255.0);
-    clear[2] = srgb_to_linear((float)0x22 / (float)255.0);
+    clear[0] = srgb_to_linear((f32)0x22 / (f32)255.0);
+    clear[1] = srgb_to_linear((f32)0x22 / (f32)255.0);
+    clear[2] = srgb_to_linear((f32)0x22 / (f32)255.0);
     clear[3] = 1.0;
 }
 
-void engine_resize(uint32_t w, uint32_t h);
-void engine_resize(uint32_t w, uint32_t h) {
+void engine_resize(u32 w, u32 h);
+void engine_resize(u32 w, u32 h) {
     renderer_resize(w, h);
 }
 
@@ -100,9 +101,9 @@ EngineGraphics engine_frame(double now) {
     return EngineGraphics_OK;
 }
 
-uint32_t engine_frames_presented(void);
-uint32_t engine_frames_presented(void) {
-    uint32_t result = frames_presented;
+u32 engine_frames_presented(void);
+u32 engine_frames_presented(void) {
+    u32 result = frames_presented;
     frames_presented = 0;
     return result;
 }
@@ -136,7 +137,7 @@ SprawlResult engine_store_open(bool file_is_new) {
     return r;
 }
 
-uint8_t *engine_random_buffer(void);
-uint8_t *engine_random_buffer(void) {
+u8 *engine_random_buffer(void);
+u8 *engine_random_buffer(void) {
     return random_buf;
 }

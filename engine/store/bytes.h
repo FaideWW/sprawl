@@ -1,95 +1,110 @@
 #ifndef SPRAWL_BYTES_H_
 #define SPRAWL_BYTES_H_
 
+#include <stddef.h>
 #include <stdint.h>
+#include <string.h>
+#include "sprawl_types.h"
 
 _Noreturn void sprawl_panic(const char *file, int line, const char *cond);
 
 #define CHECK(cond) do { if (!(cond)) { sprawl_panic(__FILE__, __LINE__, #cond); } } while (0)
 
+
 // Little-endian
 //
-static inline uint64_t get_u64le(const uint8_t *b) {
-    return ((uint64_t)(*(b + 7)) << 56 | 
-            (uint64_t)(*(b + 6)) << 48 | 
-            (uint64_t)(*(b + 5)) << 40 | 
-            (uint64_t)(*(b + 4)) << 32 | 
-            (uint64_t)(*(b + 3)) << 24 | 
-            (uint64_t)(*(b + 2)) << 16 | 
-            (uint64_t)(*(b + 1)) <<  8 | 
-            (uint64_t)(*b)
+static inline u64 get_u64le(const u8 *b) {
+    return ((u64)(*(b + 7)) << 56 | 
+            (u64)(*(b + 6)) << 48 | 
+            (u64)(*(b + 5)) << 40 | 
+            (u64)(*(b + 4)) << 32 | 
+            (u64)(*(b + 3)) << 24 | 
+            (u64)(*(b + 2)) << 16 | 
+            (u64)(*(b + 1)) <<  8 | 
+            (u64)(*b)
 );
 }
 
-static inline void put_u64le(uint8_t *b, uint64_t v) {
-    b[0] = (uint8_t) v;
-    b[1] = (uint8_t) (v >> 8);
-    b[2] = (uint8_t) (v >> 16);
-    b[3] = (uint8_t) (v >> 24);
-    b[4] = (uint8_t) (v >> 32);
-    b[5] = (uint8_t) (v >> 40);
-    b[6] = (uint8_t) (v >> 48);
-    b[7] = (uint8_t) (v >> 56);
+static inline void put_u64le(u8 *b, u64 v) {
+    b[0] = (u8) v;
+    b[1] = (u8) (v >> 8);
+    b[2] = (u8) (v >> 16);
+    b[3] = (u8) (v >> 24);
+    b[4] = (u8) (v >> 32);
+    b[5] = (u8) (v >> 40);
+    b[6] = (u8) (v >> 48);
+    b[7] = (u8) (v >> 56);
 } 
 
-static inline uint32_t get_u32le(const uint8_t *b) {
-    return ((uint32_t)(*(b + 3)) << 24 | 
-            (uint32_t)(*(b + 2)) << 16 | 
-            (uint32_t)(*(b + 1)) <<  8 | 
-            (uint32_t)(*b));
+static inline u32 get_u32le(const u8 *b) {
+    return ((u32)(*(b + 3)) << 24 | 
+            (u32)(*(b + 2)) << 16 | 
+            (u32)(*(b + 1)) <<  8 | 
+            (u32)(*b));
 }
 
-static inline void put_u32le(uint8_t *b, uint32_t v) {
-    b[0] = (uint8_t) v;
-    b[1] = (uint8_t) (v >> 8);
-    b[2] = (uint8_t) (v >> 16);
-    b[3] = (uint8_t) (v >> 24);
+static inline void put_u32le(u8 *b, u32 v) {
+    b[0] = (u8) v;
+    b[1] = (u8) (v >> 8);
+    b[2] = (u8) (v >> 16);
+    b[3] = (u8) (v >> 24);
 } 
 
-static inline uint16_t get_u16le(const uint8_t *b) {
-    return (uint16_t)(b[1] << 8 | b[0]);
+static inline u16 get_u16le(const u8 *b) {
+    return (u16)(b[1] << 8 | b[0]);
 }
 
-static inline void put_u16le(uint8_t *b, uint16_t v) {
-    b[0] = (uint8_t) v;
-    b[1] = (uint8_t) (v >> 8);
+static inline void put_u16le(u8 *b, u16 v) {
+    b[0] = (u8) v;
+    b[1] = (u8) (v >> 8);
 } 
 
 // Big-endian
-static inline uint64_t get_u64be(const uint8_t *b) {
-    return ((uint64_t)(*b) << 56 | 
-            (uint64_t)(*(b + 1)) << 48 | 
-            (uint64_t)(*(b + 2)) << 40 | 
-            (uint64_t)(*(b + 3)) << 32 | 
-            (uint64_t)(*(b + 4)) << 24 | 
-            (uint64_t)(*(b + 5)) << 16 | 
-            (uint64_t)(*(b + 6)) <<  8 | 
-            (uint64_t)(*(b + 7))
+static inline u64 get_u64be(const u8 *b) {
+    return ((u64)(*b) << 56 | 
+            (u64)(*(b + 1)) << 48 | 
+            (u64)(*(b + 2)) << 40 | 
+            (u64)(*(b + 3)) << 32 | 
+            (u64)(*(b + 4)) << 24 | 
+            (u64)(*(b + 5)) << 16 | 
+            (u64)(*(b + 6)) <<  8 | 
+            (u64)(*(b + 7))
 );
 }
 
-static inline void put_u64be(uint8_t *b, uint64_t v) {
-    b[0] = (uint8_t) (v >> 56);
-    b[1] = (uint8_t) (v >> 48);
-    b[2] = (uint8_t) (v >> 40);
-    b[3] = (uint8_t) (v >> 32);
-    b[4] = (uint8_t) (v >> 24);
-    b[5] = (uint8_t) (v >> 16);
-    b[6] = (uint8_t) (v >> 8);
-    b[7] = (uint8_t) v;
+static inline void put_u64be(u8 *b, u64 v) {
+    b[0] = (u8) (v >> 56);
+    b[1] = (u8) (v >> 48);
+    b[2] = (u8) (v >> 40);
+    b[3] = (u8) (v >> 32);
+    b[4] = (u8) (v >> 24);
+    b[5] = (u8) (v >> 16);
+    b[6] = (u8) (v >> 8);
+    b[7] = (u8) v;
 } 
 
-static inline uint32_t get_u32be(const uint8_t *b) {
-    return ((uint32_t)(*b) << 24 | 
-            (uint32_t)(*(b + 1)) << 16 | 
-            (uint32_t)(*(b + 2)) <<  8 | 
-            (uint32_t)(*(b + 3)));
+static inline u32 get_u32be(const u8 *b) {
+    return ((u32)(*b) << 24 | 
+            (u32)(*(b + 1)) << 16 | 
+            (u32)(*(b + 2)) <<  8 | 
+            (u32)(*(b + 3)));
 }
 
-static inline void put_u32be(uint8_t *b, uint32_t v) {
-    b[0] = (uint8_t) (v >> 24);
-    b[1] = (uint8_t) (v >> 16);
-    b[2] = (uint8_t) (v >> 8);
-    b[3] = (uint8_t) v;
+static inline void put_u32be(u8 *b, u32 v) {
+    b[0] = (u8) (v >> 24);
+    b[1] = (u8) (v >> 16);
+    b[2] = (u8) (v >> 8);
+    b[3] = (u8) v;
 } 
+
+static inline f32 get_f32le(const u8 *b) {
+    f32 f;
+    memcpy(&f, b, sizeof(f32));
+    return f;
+}
+
+static inline void put_f32le(u8 *b, f32 v) {
+    memcpy(b, &v, sizeof(f32));
+}
+
 #endif

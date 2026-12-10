@@ -21,7 +21,7 @@
 _Static_assert(TEST_CACHE_SLOTS_MAX >= STORE_CACHE_SLOTS_MIN, "arrays too small for cache");
 
 static sprawl_cache_slot slots[TEST_CACHE_SLOTS_MAX];
-static uint8_t pages[TEST_CACHE_SLOTS_MAX][PAGE_SIZE_BYTES];
+static u8 pages[TEST_CACHE_SLOTS_MAX][PAGE_SIZE_BYTES];
 static sprawl_cache c;
 static mem_io m;
 static simple_alloc sa;
@@ -32,12 +32,12 @@ static sprawl_tree tree;
 
 static bool reachable[MEM_IO_PAGES_MAX];
 static bool present[ENTRY_COUNT];
-static uint32_t values[ENTRY_COUNT];
-static uint32_t keys_in_tree;
+static u32 values[ENTRY_COUNT];
+static u32 keys_in_tree;
 
-static uint32_t insert_order[ENTRY_COUNT];
-static uint32_t delete_order[ENTRY_COUNT];
-static uint32_t delete_next;
+static u32 insert_order[ENTRY_COUNT];
+static u32 delete_order[ENTRY_COUNT];
+static u32 delete_next;
 
 static void advance(void) {
     SprawlResult r;
@@ -49,14 +49,14 @@ static void advance(void) {
     simple_alloc_advance(&sa);
 }
 
-static void check_all(uint32_t count) {
-    for (uint32_t i = 0; i < count; i++) {
-        uint8_t k[KEY_SIZE_MAX] = {0};
-        uint8_t v[KEY_SIZE_MAX] = {0};
+static void check_all(u32 count) {
+    for (u32 i = 0; i < count; i++) {
+        u8 k[KEY_SIZE_MAX] = {0};
+        u8 v[KEY_SIZE_MAX] = {0};
         put_u32be(k, i);
         put_u32le(v, values[i]);
         bool found;
-        uint8_t value_out[TEST_VALUE_SIZE_BYTES];
+        u8 value_out[TEST_VALUE_SIZE_BYTES];
         SprawlResult r;
         RUN(&c, r, cache_reserve(&c, TREE_HEIGHT_MAX));
         CHECK(r == SprawlResult_OK);
@@ -65,7 +65,7 @@ static void check_all(uint32_t count) {
 
         if (present[i]) {
             CHECK(found == true);
-            CHECK(memcmp(value_out, v, sizeof(uint32_t)) == 0);
+            CHECK(memcmp(value_out, v, sizeof(u32)) == 0);
         } else {
             CHECK(found == false);
         }
@@ -73,28 +73,28 @@ static void check_all(uint32_t count) {
     }
 }
 
-static void visit(void *ctx, uint64_t n) {
+static void visit(void *ctx, u64 n) {
     (void)ctx;
     CHECK(n < MEM_IO_PAGES_MAX);
     CHECK(!reachable[n]);
     reachable[n] = true;
 }
 
-static uint8_t *t_key(uint8_t *page, uint32_t i) {
+static u8 *t_key(u8 *page, u32 i) {
     return page + PAGE_HEADER_SIZE_BYTES + (i * table.key_size);
 }
 
-static uint8_t *t_value(uint8_t *page, uint8_t level, uint32_t i) {
-    uint32_t value_size = (level == 0) ? table.value_size : 8;
-    uint32_t cap = (uint32_t)(PAGE_SIZE_BYTES - PAGE_HEADER_SIZE_BYTES) / (table.key_size + value_size);
+static u8 *t_value(u8 *page, u8 level, u32 i) {
+    u32 value_size = (level == 0) ? table.value_size : 8;
+    u32 cap = (u32)(PAGE_SIZE_BYTES - PAGE_HEADER_SIZE_BYTES) / (table.key_size + value_size);
     return page + PAGE_HEADER_SIZE_BYTES + (cap * table.key_size) + (i * value_size);
 }
 
-static uint64_t t_child(uint8_t *page, uint32_t i) {
+static u64 t_child(u8 *page, u32 i) {
     return get_u64le(t_value(page, 1, i));
 }
 
-static SprawlResult run_check(uint64_t *entries) {
+static SprawlResult run_check(u64 *entries) {
     cache_drop_all(&c);
     memset(reachable, 0, sizeof(reachable));
     btree_check_state s = {0};
@@ -104,14 +104,14 @@ static SprawlResult run_check(uint64_t *entries) {
 }
 
 static bool alloc_matches_tree(void) {
-    for (uint64_t n = 2; n < sa.counter; n++) {
+    for (u64 n = 2; n < sa.counter; n++) {
         if (reachable[n] == sa.freed[n]) return false;
     }
     return true;
 }
 
-static void check_tree(uint64_t inserted) {
-    uint64_t entries;
+static void check_tree(u64 inserted) {
+    u64 entries;
     CHECK(run_check(&entries) == SprawlResult_OK);
     CHECK(entries == inserted);
 
@@ -124,25 +124,25 @@ static void check_model(void) {
     check_tree(keys_in_tree);
 }
 
-static uint32_t model_next(uint32_t from) {
-    for (uint32_t i = from; i < ENTRY_COUNT; i++) {
+static u32 model_next(u32 from) {
+    for (u32 i = from; i < ENTRY_COUNT; i++) {
         if (present[i]) return i;
     }
 
     return ENTRY_COUNT;
 }
 
-static uint32_t leaf_cap(void) {
-    return ((uint32_t)PAGE_SIZE_BYTES - PAGE_HEADER_SIZE_BYTES) / (table.key_size + table.value_size);
+static u32 leaf_cap(void) {
+    return ((u32)PAGE_SIZE_BYTES - PAGE_HEADER_SIZE_BYTES) / (table.key_size + table.value_size);
 }
 
-static void insert_one(uint32_t key, uint32_t value) {
-    uint8_t k[KEY_SIZE_MAX] = {0};
-    uint8_t v[KEY_SIZE_MAX] = {0};
+static void insert_one(u32 key, u32 value) {
+    u8 k[KEY_SIZE_MAX] = {0};
+    u8 v[KEY_SIZE_MAX] = {0};
     put_u32be(k, key);
     put_u32le(v, value);
     SprawlResult r;
-    RUN(&c, r, cache_reserve(&c, (uint32_t)(2 * tree.height + 1)));
+    RUN(&c, r, cache_reserve(&c, (u32)(2 * tree.height + 1)));
     CHECK(r == SprawlResult_OK);
     RUN(&c, r, btree_insert_prepare(&c, &tree, k));
     CHECK(r == SprawlResult_OK);
@@ -153,8 +153,8 @@ static void insert_one(uint32_t key, uint32_t value) {
     present[key] = true;
 }
 
-static void delete_one(uint32_t key) {
-    uint8_t k[KEY_SIZE_MAX] = {0};
+static void delete_one(u32 key) {
+    u8 k[KEY_SIZE_MAX] = {0};
     put_u32be(k, key);
     SprawlResult r;
     RUN(&c, r, cache_reserve(&c, tree.height));
@@ -169,7 +169,7 @@ static void delete_one(uint32_t key) {
     keys_in_tree--;
 }
 
-static void test_btree_init(uint64_t *rng, uint32_t cache_size, uint16_t key_size) {
+static void test_btree_init(u64 *rng, u32 cache_size, u16 key_size) {
     CHECK(cache_size <= TEST_CACHE_SLOTS_MAX);
     mem_io_init(&m, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
     sprawl_io io = mem_io_adapter(&m);
@@ -193,27 +193,27 @@ static void test_btree_init(uint64_t *rng, uint32_t cache_size, uint16_t key_siz
     keys_in_tree = 0;
 }
 
-static void shuffle(uint32_t *arr, uint32_t count, uint64_t *rng) {
-    for (uint32_t i = 0; i < count - 1; i++) {
-        uint32_t j = (uint32_t)(i + rng_next(rng) / (UINT64_MAX / (count - i) + 1));
-        uint32_t tmp = arr[j];
+static void shuffle(u32 *arr, u32 count, u64 *rng) {
+    for (u32 i = 0; i < count - 1; i++) {
+        u32 j = (u32)(i + rng_next(rng) / (UINT64_MAX / (count - i) + 1));
+        u32 tmp = arr[j];
         arr[j] = arr[i];
         arr[i] = tmp;
     }
 }
 
-static void populate(uint64_t *rng, uint32_t inserts) {
+static void populate(u64 *rng, u32 inserts) {
     memset(present, 0, sizeof(present));
-    for (uint32_t i = 0; i < ENTRY_COUNT; i++) {
-        values[i] = (uint32_t)rng_next(rng);
+    for (u32 i = 0; i < ENTRY_COUNT; i++) {
+        values[i] = (u32)rng_next(rng);
         insert_order[i] = i;
     }
 
     shuffle(insert_order, ENTRY_COUNT, rng);
 
     // check
-    for (uint32_t i = 0; i < inserts; i++) {
-        uint32_t idx = insert_order[i];
+    for (u32 i = 0; i < inserts; i++) {
+        u32 idx = insert_order[i];
         insert_one(idx, values[idx]);
         if (i % 5 == 0) advance();
     }
@@ -222,18 +222,18 @@ static void populate(uint64_t *rng, uint32_t inserts) {
     cache_drop_all(&c);
 }
 
-static void shuffle_deletes(uint64_t *rng) {
+static void shuffle_deletes(u64 *rng) {
     delete_next = 0;
-    for (uint32_t i = 0; i < ENTRY_COUNT; i++) {
+    for (u32 i = 0; i < ENTRY_COUNT; i++) {
         delete_order[i] = i;
     }
 
     shuffle(delete_order, ENTRY_COUNT, rng);
 }
 
-static bool next_delete(uint32_t *key_out) {
-    for (uint32_t i = delete_next; i < ENTRY_COUNT; i++) {
-        uint32_t key = delete_order[i];
+static bool next_delete(u32 *key_out) {
+    for (u32 i = delete_next; i < ENTRY_COUNT; i++) {
+        u32 key = delete_order[i];
         if (present[key]) {
             *key_out = key;
             delete_next = i + 1;
@@ -244,12 +244,12 @@ static bool next_delete(uint32_t *key_out) {
     return false; // tree is empty
 }
 
-static void prune_random(uint64_t *rng, uint32_t deletes) {
+static void prune_random(u64 *rng, u32 deletes) {
     CHECK(deletes < keys_in_tree);
     shuffle_deletes(rng);
 
-    for (uint32_t i = 0; i < deletes; i++) {
-        uint32_t idx;
+    for (u32 i = 0; i < deletes; i++) {
+        u32 idx;
         CHECK(next_delete(&idx));
         delete_one(idx);
     }
@@ -258,28 +258,28 @@ static void prune_random(uint64_t *rng, uint32_t deletes) {
     cache_drop_all(&c);
 }
 
-static void build_tree(uint64_t *rng, uint8_t key_size, uint32_t n) {
+static void build_tree(u64 *rng, u8 key_size, u32 n) {
     test_btree_init(rng, STORE_CACHE_SLOTS_MIN, key_size);
     populate(rng, n);
     check_model();
 }
 
-static void build_small_tree(uint64_t *rng) {
+static void build_small_tree(u64 *rng) {
     test_btree_init(rng, STORE_CACHE_SLOTS_MIN, TEST_KEY_SIZE_BYTES);
     populate(rng, leaf_cap() * 3);
     check_model();
 }
 
-static void test_btree_get(uint64_t *rng) {
+static void test_btree_get(u64 *rng) {
     test_btree_init(rng, STORE_CACHE_SLOTS_MIN, TEST_KEY_SIZE_BYTES);
-    uint32_t inserts = leaf_cap() * 3;
+    u32 inserts = leaf_cap() * 3;
     populate(rng, inserts);
     check_model();
 
-    uint32_t reinsert_count = (uint32_t)(1 + rng_next(rng) % inserts);
-    for (uint32_t i = 0; i < reinsert_count; i++) {
-        uint32_t idx = insert_order[rng_next(rng) % inserts];
-        values[idx] = (uint32_t)rng_next(rng);
+    u32 reinsert_count = (u32)(1 + rng_next(rng) % inserts);
+    for (u32 i = 0; i < reinsert_count; i++) {
+        u32 idx = insert_order[rng_next(rng) % inserts];
+        values[idx] = (u32)rng_next(rng);
 
         insert_one(idx, values[idx]);
 
@@ -292,10 +292,10 @@ static void test_btree_get(uint64_t *rng) {
     check_model();
 }
 
-static bool key_increment(uint8_t *key, uint32_t size) {
+static bool key_increment(u8 *key, u32 size) {
     bool carry = false;
-    for (uint32_t i = 0; i < size; i++) {
-        uint32_t byte = size - 1 - i;
+    for (u32 i = 0; i < size; i++) {
+        u32 byte = size - 1 - i;
         carry = key[byte] == 0xFF;
         key[byte]++;
         if (!carry) return true;
@@ -304,15 +304,15 @@ static bool key_increment(uint8_t *key, uint32_t size) {
     return !carry;
 }
 
-static void scan_all(uint32_t entries_in_tree) {
+static void scan_all(u32 entries_in_tree) {
     bool found;
-    uint8_t k[KEY_SIZE_MAX] = {0};
-    uint8_t k_out[KEY_SIZE_MAX] = {0};
-    uint8_t v[VALUE_SIZE_MAX] = {0};
+    u8 k[KEY_SIZE_MAX] = {0};
+    u8 k_out[KEY_SIZE_MAX] = {0};
+    u8 v[VALUE_SIZE_MAX] = {0};
 
-    uint8_t k_prev[KEY_SIZE_MAX] = {0};
-    uint32_t next = 0;
-    uint32_t seen = 0;
+    u8 k_prev[KEY_SIZE_MAX] = {0};
+    u32 next = 0;
+    u32 seen = 0;
     bool more = true;
     while (more) {
         SprawlResult r;
@@ -322,14 +322,14 @@ static void scan_all(uint32_t entries_in_tree) {
         CHECK(r == SprawlResult_OK);
         cache_unpin_all(&c);
 
-        uint32_t model_key = model_next(next);
+        u32 model_key = model_next(next);
         if (model_key == ENTRY_COUNT) { 
             CHECK(!found); 
             break;
         }
 
         CHECK(found);
-        uint32_t key_received = get_u32be(k_out);
+        u32 key_received = get_u32be(k_out);
         CHECK(key_received == model_key);
         CHECK(get_u32le(v) == values[model_key]); 
         CHECK(seen == 0 || memcmp(k_prev, k_out, table.key_size) < 0); // in-order check
@@ -344,14 +344,14 @@ static void scan_all(uint32_t entries_in_tree) {
     CHECK(seen == entries_in_tree);
 }
 
-static void test_btree_seek(uint64_t *rng) {
+static void test_btree_seek(u64 *rng) {
     // Seek on an empty tree
     {
         test_btree_init(rng, STORE_CACHE_SLOTS_MIN, TEST_KEY_SIZE_BYTES);
 
         bool found;
-        uint8_t k[KEY_SIZE_MAX] = {0};
-        uint8_t v[VALUE_SIZE_MAX] = {0};
+        u8 k[KEY_SIZE_MAX] = {0};
+        u8 v[VALUE_SIZE_MAX] = {0};
 
         SprawlResult r;
         RUN(&c, r, btree_seek(&c, &tree, k, k, v, &found));
@@ -361,16 +361,16 @@ static void test_btree_seek(uint64_t *rng) {
 
     // Returns the right values
     {
-        uint32_t key_count = ENTRY_COUNT / 2;
+        u32 key_count = ENTRY_COUNT / 2;
         build_tree(rng, KEY_SIZE_MAX, key_count);
 
 
-        for (uint32_t i = 0; i < key_count + 1; i++) {
-            uint8_t k[KEY_SIZE_MAX] = {0};
+        for (u32 i = 0; i < key_count + 1; i++) {
+            u8 k[KEY_SIZE_MAX] = {0};
             put_u32be(k, i);
             bool found;
-            uint8_t key_out[KEY_SIZE_MAX] = {0};
-            uint8_t value_out[VALUE_SIZE_MAX] = {0};
+            u8 key_out[KEY_SIZE_MAX] = {0};
+            u8 value_out[VALUE_SIZE_MAX] = {0};
 
             SprawlResult r;
             RUN(&c, r, cache_reserve(&c, tree.height * 2));
@@ -379,9 +379,9 @@ static void test_btree_seek(uint64_t *rng) {
             CHECK(r == SprawlResult_OK);
             cache_unpin_all(&c);
 
-            uint32_t key_received = get_u32be(key_out);
-            uint32_t value_received = get_u32le(value_out);
-            uint32_t model_key = model_next(i);
+            u32 key_received = get_u32be(key_out);
+            u32 value_received = get_u32le(value_out);
+            u32 model_key = model_next(i);
 
             if (model_key == ENTRY_COUNT) {
                 CHECK(!found);
@@ -395,31 +395,31 @@ static void test_btree_seek(uint64_t *rng) {
 
     // Scan returns all keys
     {
-        uint32_t key_count = ENTRY_COUNT / 2;
+        u32 key_count = ENTRY_COUNT / 2;
         build_tree(rng, KEY_SIZE_MAX, key_count);
         scan_all(key_count);
     }
 
     // scan after random deletes
     {
-        uint32_t key_count = ENTRY_COUNT / 2;
+        u32 key_count = ENTRY_COUNT / 2;
         build_tree(rng, KEY_SIZE_MAX, key_count);
         
-        uint32_t deletes = (uint32_t)(1 + rng_next(rng) % (key_count - 1));
+        u32 deletes = (u32)(1 + rng_next(rng) % (key_count - 1));
         prune_random(rng, deletes);
         check_model();
         scan_all((key_count) - deletes);
     }
 }
 
-static void test_btree_delete(uint64_t *rng) {
+static void test_btree_delete(u64 *rng) {
     // Delete all keys in a tree
     {
         build_small_tree(rng);
-        uint32_t deletes = 0;
-        uint32_t to_delete[ENTRY_COUNT];
+        u32 deletes = 0;
+        u32 to_delete[ENTRY_COUNT];
 
-        uint32_t i = 0;
+        u32 i = 0;
         while (i < ENTRY_COUNT && deletes < keys_in_tree) {
             if (present[i]) {
                 to_delete[deletes++] = i;
@@ -443,8 +443,8 @@ static void test_btree_delete(uint64_t *rng) {
     {
         build_small_tree(rng);
 
-        uint32_t to_delete = ENTRY_COUNT;
-        for (uint32_t i = 0; i < ENTRY_COUNT; i++) {
+        u32 to_delete = ENTRY_COUNT;
+        for (u32 i = 0; i < ENTRY_COUNT; i++) {
             if (!present[i]) {
                 to_delete = i;
                 break;
@@ -455,7 +455,7 @@ static void test_btree_delete(uint64_t *rng) {
         SprawlResult r;
         RUN(&c, r, cache_reserve(&c, tree.height));
         CHECK(r == SprawlResult_OK);
-        uint8_t key[KEY_SIZE_MAX] = {0};
+        u8 key[KEY_SIZE_MAX] = {0};
         put_u32be(key, to_delete);
         bool found;
         RUN(&c, r, btree_delete_prepare(&c, &tree, key, &found));
@@ -468,20 +468,20 @@ static void test_btree_delete(uint64_t *rng) {
     // Forced multi-level collapse
     {
         build_tree(rng, KEY_SIZE_MAX, ENTRY_COUNT);
-        uint32_t to_delete[ENTRY_COUNT - 2];
-        uint32_t i = 0;
-        for (uint32_t j = 1; j < ENTRY_COUNT - 1; j++) {
+        u32 to_delete[ENTRY_COUNT - 2];
+        u32 i = 0;
+        for (u32 j = 1; j < ENTRY_COUNT - 1; j++) {
             to_delete[i++] = j;
         }
 
         shuffle(to_delete, ENTRY_COUNT - 2, rng);
 
         CHECK(tree.height >= 3);
-        uint8_t initial_height = tree.height;
+        u8 initial_height = tree.height;
 
         // delete a range of keys to empty out pages one-by-one
         for (i = 0; i < ENTRY_COUNT - 2; i++) {
-            uint32_t key = to_delete[i];
+            u32 key = to_delete[i];
             delete_one(key);
             check_model();
             CHECK(tree.height == initial_height);
@@ -507,44 +507,44 @@ static void test_btree_delete(uint64_t *rng) {
     }
 }
 
-static void test_btree_batched_ops(uint64_t *rng) {
-    uint32_t cache_size = 64;
+static void test_btree_batched_ops(u64 *rng) {
+    u32 cache_size = 64;
     test_btree_init(rng, cache_size, KEY_SIZE_MAX);
     populate(rng, 100);
 
-    uint32_t batch_max = ((uint32_t)PAGE_SIZE_BYTES - PAGE_HEADER_SIZE_BYTES) / (table.key_size + 8) - 1;
+    u32 batch_max = ((u32)PAGE_SIZE_BYTES - PAGE_HEADER_SIZE_BYTES) / (table.key_size + 8) - 1;
     CHECK(batch_max <= 16);
 
-    uint32_t root_splits = 0;
-    uint32_t root_collapses = 0;
-    for (uint32_t step = 0; step < 2000; step++) {
-        uint32_t batch_size = (uint32_t)(1 + rng_next(rng) % batch_max);
+    u32 root_splits = 0;
+    u32 root_collapses = 0;
+    for (u32 step = 0; step < 2000; step++) {
+        u32 batch_size = (u32)(1 + rng_next(rng) % batch_max);
 
-        uint8_t op = rng_next(rng) % 2;
+        u8 op = rng_next(rng) % 2;
         if (tree.height == 0) op = 0;
 
-        uint8_t initial_height = tree.height;
+        u8 initial_height = tree.height;
         switch (op) {
         case 0: {
                 // insert
                 SprawlResult r;
-                RUN(&c, r, cache_reserve(&c, batch_size * (uint32_t)(2 * tree.height + 1)));
+                RUN(&c, r, cache_reserve(&c, batch_size * (u32)(2 * tree.height + 1)));
                 CHECK(r == SprawlResult_OK);
-                uint32_t new_keys[16];
-                uint32_t new_values[16];
+                u32 new_keys[16];
+                u32 new_values[16];
 
-                for (uint32_t i = 0; i < batch_size; i++) {
-                    new_keys[i] = (uint32_t)(rng_next(rng) % ENTRY_COUNT);
-                    new_values[i] = (uint32_t)rng_next(rng);
-                    uint8_t k[KEY_SIZE_MAX] = {0};
+                for (u32 i = 0; i < batch_size; i++) {
+                    new_keys[i] = (u32)(rng_next(rng) % ENTRY_COUNT);
+                    new_values[i] = (u32)rng_next(rng);
+                    u8 k[KEY_SIZE_MAX] = {0};
                     put_u32be(k, new_keys[i]);
                     RUN(&c, r, btree_insert_prepare(&c, &tree, k));
                     CHECK(r == SprawlResult_OK);
                 }
 
-                for (uint32_t i = 0; i < batch_size; i++) {
-                    uint8_t k[KEY_SIZE_MAX] = {0};
-                    uint8_t v[KEY_SIZE_MAX] = {0};
+                for (u32 i = 0; i < batch_size; i++) {
+                    u8 k[KEY_SIZE_MAX] = {0};
+                    u8 v[KEY_SIZE_MAX] = {0};
                     put_u32be(k, new_keys[i]);
                     put_u32le(v, new_values[i]);
                     btree_insert_apply(&c, &a, &tree, k, v);
@@ -565,10 +565,10 @@ static void test_btree_batched_ops(uint64_t *rng) {
                 RUN(&c, r, cache_reserve(&c, batch_size * tree.height));
                 CHECK(r == SprawlResult_OK);
 
-                uint32_t to_delete[16];
-                for (uint32_t i = 0; i < batch_size; i++) {
+                u32 to_delete[16];
+                for (u32 i = 0; i < batch_size; i++) {
                     CHECK(next_delete(&to_delete[i]));
-                    uint8_t k[KEY_SIZE_MAX] = {0};
+                    u8 k[KEY_SIZE_MAX] = {0};
                     put_u32be(k, to_delete[i]);
                     bool found;
                     RUN(&c, r, btree_delete_prepare(&c, &tree, k, &found));
@@ -576,8 +576,8 @@ static void test_btree_batched_ops(uint64_t *rng) {
                     CHECK(found);
                 }
 
-                for (uint32_t i = 0; i < batch_size; i++) {
-                    uint8_t k[KEY_SIZE_MAX] = {0};
+                for (u32 i = 0; i < batch_size; i++) {
+                    u8 k[KEY_SIZE_MAX] = {0};
                     put_u32be(k, to_delete[i]);
                     btree_delete_apply(&c, &a, &tree, k);
 
@@ -600,23 +600,23 @@ static void test_btree_batched_ops(uint64_t *rng) {
     CHECK(root_collapses > 0);
 }
 
-static uint64_t find_leaf(uint32_t i) {
-    uint64_t n = tree.root;
-    for (uint8_t level = (uint8_t)(tree.height - 1); level > 0; level--) {
+static u64 find_leaf(u32 i) {
+    u64 n = tree.root;
+    for (u8 level = (u8)(tree.height - 1); level > 0; level--) {
         n = t_child(m.pages[n], i);
     }
     return n;
 }
 
-static void test_btree_check(uint64_t *rng) {
-    uint64_t entries;
+static void test_btree_check(u64 *rng) {
+    u64 entries;
     // case 1: leaf key swap
     {
         build_small_tree(rng);
-        uint8_t *leaf = m.pages[find_leaf(0)];
-        uint8_t *key0 = t_key(leaf, 0);
-        uint8_t *key1 = t_key(leaf, 1);
-        uint8_t tmp[KEY_SIZE_MAX];
+        u8 *leaf = m.pages[find_leaf(0)];
+        u8 *key0 = t_key(leaf, 0);
+        u8 *key1 = t_key(leaf, 1);
+        u8 tmp[KEY_SIZE_MAX];
         memcpy(tmp, key0, table.key_size);
         memcpy(key0, key1, table.key_size);
         memcpy(key1, tmp, table.key_size);
@@ -628,7 +628,7 @@ static void test_btree_check(uint64_t *rng) {
     // case 2: leaf->count = 0   
     {
         build_small_tree(rng);
-        uint8_t *leaf = m.pages[find_leaf(0)];
+        u8 *leaf = m.pages[find_leaf(0)];
         sprawl_page_header h;
         page_header_read(leaf, &h);
         h.count = 0;
@@ -640,27 +640,27 @@ static void test_btree_check(uint64_t *rng) {
     // case 3: leaf->count > cap
     {
         build_small_tree(rng);
-        uint64_t n = tree.root;
-        for (uint8_t level = (uint8_t)(tree.height - 1); level > 0; level--) {
-            uint8_t *branch = m.pages[n];
-            n = t_child(branch, (uint32_t)PAGE_COUNT(branch) - 1);
+        u64 n = tree.root;
+        for (u8 level = (u8)(tree.height - 1); level > 0; level--) {
+            u8 *branch = m.pages[n];
+            n = t_child(branch, (u32)PAGE_COUNT(branch) - 1);
         }
 
-        uint8_t *leaf = m.pages[n];
+        u8 *leaf = m.pages[n];
         sprawl_page_header h;
         page_header_read(leaf, &h);
 
-        for (uint32_t i = h.count; i <= leaf_cap(); i++) {
+        for (u32 i = h.count; i <= leaf_cap(); i++) {
             memset(t_key(leaf, i), 0, table.key_size);
             put_u32be(t_key(leaf, i), ENTRY_COUNT + i);
         }
 
-        h.count = (uint16_t)leaf_cap();
+        h.count = (u16)leaf_cap();
         page_header_write(leaf, &h);
         page_checksum_write(leaf);
         CHECK(run_check(&entries) == SprawlResult_OK);
 
-        h.count = (uint16_t)(leaf_cap() + 1);
+        h.count = (u16)(leaf_cap() + 1);
         page_header_write(leaf, &h);
         page_checksum_write(leaf);
         CHECK(run_check(&entries) == SprawlResult_Corrupt);
@@ -669,8 +669,8 @@ static void test_btree_check(uint64_t *rng) {
     // case 4: separator too high
     {
         build_small_tree(rng);
-        uint8_t *root = m.pages[tree.root];
-        uint8_t *child = m.pages[t_child(root, 1)];
+        u8 *root = m.pages[tree.root];
+        u8 *child = m.pages[t_child(root, 1)];
         memcpy(t_key(root, 1), t_key(child, 1), table.key_size);
         page_checksum_write(root);
         CHECK(run_check(&entries) == SprawlResult_Corrupt);
@@ -679,9 +679,9 @@ static void test_btree_check(uint64_t *rng) {
     // case 5: high bound key mismatch
     {
         build_small_tree(rng);
-        uint8_t *root = m.pages[tree.root];
-        uint8_t *child = m.pages[t_child(root, 0)];
-        uint16_t child_count = get_u16le(child + 8);
+        u8 *root = m.pages[tree.root];
+        u8 *child = m.pages[t_child(root, 0)];
+        u16 child_count = get_u16le(child + 8);
         memcpy(t_key(child, child_count - 1), t_key(root, 1), table.key_size);
         page_checksum_write(child);
         CHECK(run_check(&entries) == SprawlResult_Corrupt);
@@ -690,8 +690,8 @@ static void test_btree_check(uint64_t *rng) {
     // case 6: pagenum mismatch
     {
         build_small_tree(rng);
-        uint8_t *root = m.pages[tree.root];
-        uint8_t *child1 = m.pages[t_child(root, 1)];
+        u8 *root = m.pages[tree.root];
+        u8 *child1 = m.pages[t_child(root, 1)];
         sprawl_page_header h;
         page_header_read(child1, &h);
         h.page_num = get_u64le(t_value(root, tree.height-1, 0));
@@ -703,7 +703,7 @@ static void test_btree_check(uint64_t *rng) {
     // case 7: child key mismatch
     {
         build_small_tree(rng);
-        uint8_t *root = m.pages[tree.root];
+        u8 *root = m.pages[tree.root];
         put_u64le(t_value(root, 1, 0), t_child(root, 1));
         page_checksum_write(root);
         CHECK(run_check(&entries) == SprawlResult_Corrupt);
@@ -712,7 +712,7 @@ static void test_btree_check(uint64_t *rng) {
     // case 8: kind mismatch
     {
         build_small_tree(rng);
-        uint8_t *root = m.pages[tree.root];
+        u8 *root = m.pages[tree.root];
         put_u64le(t_value(root, tree.height-1, 0), tree.root);
         page_checksum_write(root);
         CHECK(run_check(&entries) == SprawlResult_Corrupt);
@@ -721,7 +721,7 @@ static void test_btree_check(uint64_t *rng) {
     // case 9: out-of-bounds page
     {
         build_small_tree(rng);
-        uint8_t *root = m.pages[tree.root];
+        u8 *root = m.pages[tree.root];
         put_u64le(t_value(root, tree.height-1, 0), sa.counter + 10);
         page_checksum_write(root);
         CHECK(run_check(&entries) == SprawlResult_Corrupt);
@@ -730,7 +730,7 @@ static void test_btree_check(uint64_t *rng) {
     // case 10: leaf level mismatch
     {
         build_small_tree(rng);
-        uint8_t *leaf = m.pages[find_leaf(0)];
+        u8 *leaf = m.pages[find_leaf(0)];
         leaf[6] = 1; // bypass page_header_write, which checks kind before writing
         page_checksum_write(leaf);
         CHECK(run_check(&entries) == SprawlResult_Corrupt);
@@ -739,7 +739,7 @@ static void test_btree_check(uint64_t *rng) {
     // case 11: generation mismatch
     {
         build_small_tree(rng);
-        uint8_t *leaf = m.pages[find_leaf(0)];
+        u8 *leaf = m.pages[find_leaf(0)];
         sprawl_page_header h;
         page_header_read(leaf, &h);
         h.generation = c.generation; // child has newer generation than parent
@@ -751,7 +751,7 @@ static void test_btree_check(uint64_t *rng) {
     // case 12: entries mismatch
     {
         build_small_tree(rng);
-        uint8_t *leaf = m.pages[find_leaf(0)];
+        u8 *leaf = m.pages[find_leaf(0)];
         sprawl_page_header h;
         page_header_read(leaf, &h);
         h.count--;
@@ -767,12 +767,12 @@ static void test_btree_check(uint64_t *rng) {
         populate(rng, ENTRY_COUNT);
         CHECK(tree.height >= 3);
 
-        uint64_t n = t_child(m.pages[tree.root], 1);
-        for (uint8_t level = (uint8_t)(tree.height - 2); level > 0; level--) {
+        u64 n = t_child(m.pages[tree.root], 1);
+        for (u8 level = (u8)(tree.height - 2); level > 0; level--) {
             n = t_child(m.pages[n], 0);
         }
 
-        uint8_t *leaf = m.pages[n];
+        u8 *leaf = m.pages[n];
         memset(t_key(leaf, 0), 0, table.key_size);
         page_checksum_write(leaf);
         CHECK(run_check(&entries) == SprawlResult_Corrupt);
@@ -785,7 +785,7 @@ static void test_btree_check(uint64_t *rng) {
         populate(rng, ENTRY_COUNT);
         CHECK(tree.height >= 3);
 
-        uint8_t *branch = m.pages[t_child(m.pages[tree.root], 0)];
+        u8 *branch = m.pages[t_child(m.pages[tree.root], 0)];
         sprawl_page_header h;
         page_header_read(branch, &h);
         h.level++;
@@ -795,16 +795,16 @@ static void test_btree_check(uint64_t *rng) {
     }
 }
 
-static void test_btree_random(uint64_t *rng) {
+static void test_btree_random(u64 *rng) {
     test_btree_init(rng, STORE_CACHE_SLOTS_MIN, 64);
     populate(rng, ENTRY_COUNT / 2);
 
-    for (uint32_t i = 0; i < 10000; i++) {
-        uint32_t key = rng_next(rng) % ENTRY_COUNT;
+    for (u32 i = 0; i < 10000; i++) {
+        u32 key = rng_next(rng) % ENTRY_COUNT;
         if (present[key]) {
             // replace or delete
             if (rng_next(rng) % 2 == 0) {
-                values[key] = (uint32_t)rng_next(rng);
+                values[key] = (u32)rng_next(rng);
                 insert_one(key, values[key]);
             } else {
                 delete_one(key);
@@ -812,13 +812,13 @@ static void test_btree_random(uint64_t *rng) {
         } else {
             // insert (or attempt delete)
             if (rng_next(rng) % 10 > 0) {
-                values[key] = (uint32_t)rng_next(rng);
+                values[key] = (u32)rng_next(rng);
                 insert_one(key, values[key]);
             } else {
                 SprawlResult r;
                 RUN(&c, r, cache_reserve(&c, tree.height * 2));
                 CHECK(r == SprawlResult_OK);
-                uint8_t k[KEY_SIZE_MAX] = {0};
+                u8 k[KEY_SIZE_MAX] = {0};
                 put_u32be(k, key);
                 bool found;
                 RUN(&c, r, btree_delete_prepare(&c, &tree, k, &found));
@@ -840,7 +840,7 @@ static void test_btree_random(uint64_t *rng) {
     check_model();
 }
 
-void test_btree(uint64_t seed) {
+void test_btree(u64 seed) {
     TIMED(test_btree_get(&seed));
     TIMED(test_btree_seek(&seed));
     TIMED(test_btree_delete(&seed));

@@ -2,6 +2,7 @@
 #define SPRAWL_IO_H_
 
 #include <stdint.h>
+#include "sprawl_types.h"
 
 typedef enum {
     IoOp_Read = 0,
@@ -11,22 +12,22 @@ typedef enum {
 } IoOp;
 
 typedef struct {
-    uint8_t *page;
-    uint64_t page_num;
-    uint32_t tag;
-    uint8_t op;         // IoOp
+    u8 *page;
+    u64 page_num;
+    u32 tag;
+    u8 op;         // IoOp
 } sprawl_io_request;
 
 typedef struct {
-    uint32_t tag;
-    uint8_t result;     // SprawlResult
+    u32 tag;
+    u8 result;     // SprawlResult
 } sprawl_io_completion;
 
 typedef struct {
     void *ctx;
-    uint32_t capacity; // maximum requests in-flight at once
+    u32 capacity; // maximum requests in-flight at once
     void (*submit)(void *ctx, sprawl_io_request *req);
-    uint32_t (*complete)(void *ctx, sprawl_io_completion *out, uint32_t max);
+    u32 (*complete)(void *ctx, sprawl_io_completion *out, u32 max);
 } sprawl_io;
 
 #endif // SPRAWL_IO_H_

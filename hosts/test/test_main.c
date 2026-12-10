@@ -9,7 +9,7 @@ _Noreturn void sprawl_panic(const char *file, int line, const char *cond) {
     abort();
 }
 
-static void run_all(uint64_t seed) {
+static void run_all(u64 seed) {
     TIMED(test_mem_io(seed));
     TIMED(test_page());
     TIMED(test_cache(seed));
@@ -23,7 +23,7 @@ static void run_all(uint64_t seed) {
 
 
 int main(int argc, char **argv) {
-    uint64_t seed = argc > 1 ? strtoull(argv[1], NULL, 10) : (uint64_t)time(NULL);
+    u64 seed = argc > 1 ? strtoull(argv[1], NULL, 10) : (u64)time(NULL);
     printf("seed %" PRIu64 "\n" , seed);
     TIMED(run_all(seed));
     printf("ok\n");

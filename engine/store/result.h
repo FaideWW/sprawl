@@ -2,6 +2,8 @@
 #define SPRAWL_RESULT_H_
 
 #include <stdint.h>
+#include "sprawl_types.h"
+
 typedef enum {
     SprawlResult_OK = 0,
     SprawlResult_Pending = 1,
@@ -9,9 +11,10 @@ typedef enum {
     SprawlResult_NoSpace = 3,
     SprawlResult_Corrupt = 4,
     SprawlResult_TableFull = 5,
+    SprawlResult_Invalid = 6,
 } SprawlResult;
 
-static inline uint32_t result_severity(SprawlResult r) {
+static inline u32 result_severity(SprawlResult r) {
     switch (r) {
         case SprawlResult_OK: return 0;
         case SprawlResult_NoSpace: return 1;

@@ -12,19 +12,19 @@ typedef enum RendererStatus {
 
 
 typedef struct {
-    float color[4];
-    float offset[2];
-    float k;
-    float radius;
-    uint32_t first_point;
-    uint32_t points_count;
-    uint32_t subdivisions;
-    uint32_t _pad;
+    f32 color[4];
+    f32 offset[2];
+    f32 k;
+    f32 radius;
+    u32 first_point;
+    u32 points_count;
+    u32 subdivisions;
+    u32 _pad;
 } sprawl_rendered_stroke;
 
-void renderer_init(const void *target, uint32_t width, uint32_t height);
+void renderer_init(const void *target, u32 width, u32 height);
 
-void renderer_resize(uint32_t w, uint32_t h);
+void renderer_resize(u32 w, u32 h);
 
 /*
 * points: the points to upload, beginning with the first point not yet uploaded
@@ -34,7 +34,7 @@ void renderer_resize(uint32_t w, uint32_t h);
 * returns: 0 on success, nonzero otherwise (caller should retry)
 * 
 */
-int renderer_upload_points(const sprawl_point *points, uint32_t first, uint32_t count);
+int renderer_upload_points(const sprawl_point *points, u32 first, u32 count);
 
 /*
 *   returns true if the renderer is ready, visible, and can accept work
@@ -43,12 +43,12 @@ bool renderer_can_frame(void);
 /*
 * returns: 0 if a frame was presented (and thus the dirty flag should be cleared), non-zero otherwise
 */
-int renderer_frame(const sprawl_rendered_stroke *strokes, uint32_t count, const float clear_rgba[4]);
+int renderer_frame(const sprawl_rendered_stroke *strokes, u32 count, const f32 clear_rgba[4]);
 
 /*
 *   returns: 0 if a valid timestamp was written to ns, 1 if not
 */
-int renderer_gpu_time_ns(uint64_t *ns);
+int renderer_gpu_time_ns(u64 *ns);
 
 void renderer_reinit(void);
 RendererStatus renderer_status(void);

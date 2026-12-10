@@ -10,10 +10,10 @@ void simple_alloc_init(simple_alloc *a) {
     memset(a->reusable, 0, sizeof(a->reusable));
 }
 
-static uint64_t simple_alloc_page(void *ctx) {
+static u64 simple_alloc_page(void *ctx) {
     simple_alloc *a = (simple_alloc *)ctx;
 
-    for (uint64_t i = 2; i < a->counter; i++) {
+    for (u64 i = 2; i < a->counter; i++) {
         if (a->reusable[i]) {
             a->reusable[i] = false;
             a->freed[i] = false;
@@ -30,7 +30,7 @@ void simple_alloc_advance(simple_alloc *a) {
     memcpy(a->reusable, a->freed, sizeof(a->reusable));
 }
 
-static void simple_free_page(void *ctx, uint64_t page_num) {
+static void simple_free_page(void *ctx, u64 page_num) {
     simple_alloc *a = (simple_alloc *)ctx;
     CHECK(page_num < a->counter);
     CHECK(!a->freed[page_num]);

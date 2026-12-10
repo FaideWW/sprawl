@@ -48,32 +48,32 @@ enum {
 
 typedef struct {
     sprawl_store *s;
-    uint64_t writer;
-    uint64_t hlc_last;
-    uint32_t seq_last;      // C(writer)
+    u64 writer;
+    u64 hlc_last;
+    u32 seq_last;      // C(writer)
     
-    uint8_t step;           // DocStep
+    u8 step;           // DocStep
 } sprawl_doc;
 
-void doc_tables(sprawl_table *tables, uint16_t stroke_size_bytes, uint16_t points_size_bytes);
+void doc_tables(sprawl_table *tables, u16 stroke_size_bytes, u16 points_size_bytes);
 
-void doc_init(sprawl_doc *d, sprawl_store *s, uint64_t writer);
+void doc_init(sprawl_doc *d, sprawl_store *s, u64 writer);
 
-sprawl_id doc_id_issue(sprawl_doc *d, uint64_t now_ms);
+sprawl_id doc_id_issue(sprawl_doc *d, u64 now_ms);
 
-void doc_id_key_put(uint8_t out[DOC_ID_SIZE], sprawl_id id);
-sprawl_id doc_id_key_get(const uint8_t in[DOC_ID_SIZE]);
-void doc_id_value_put(uint8_t out[DOC_ID_SIZE], sprawl_id id);
-sprawl_id doc_id_value_get(const uint8_t in[DOC_ID_SIZE]);
+void doc_id_key_put(u8 out[DOC_ID_SIZE], sprawl_id id);
+sprawl_id doc_id_key_get(const u8 in[DOC_ID_SIZE]);
+void doc_id_value_put(u8 out[DOC_ID_SIZE], sprawl_id id);
+sprawl_id doc_id_value_get(const u8 in[DOC_ID_SIZE]);
 
-SprawlResult doc_stroke_create(sprawl_doc *d, sprawl_id id, const uint8_t *record);
-SprawlResult doc_points_put(sprawl_doc *d, sprawl_id id, uint32_t index, const uint8_t *chunk);
+SprawlResult doc_stroke_create(sprawl_doc *d, sprawl_id id, const u8 *record);
+SprawlResult doc_points_put(sprawl_doc *d, sprawl_id id, u32 index, const u8 *chunk);
 
 SprawlResult doc_stroke_add_dot(sprawl_doc *d, sprawl_id id, sprawl_dot *dot_out);
 
-SprawlResult doc_stroke_get(sprawl_doc *d, sprawl_id id, uint8_t *stroke_out, bool *found);
-SprawlResult doc_points_get(sprawl_doc *d, sprawl_id id, uint32_t index, uint8_t *chunk_out, bool *found);
+SprawlResult doc_stroke_get(sprawl_doc *d, sprawl_id id, u8 *stroke_out, bool *found);
+SprawlResult doc_points_get(sprawl_doc *d, sprawl_id id, u32 index, u8 *chunk_out, bool *found);
 SprawlResult doc_stroke_visible(sprawl_doc *d, sprawl_id id, bool *visible);
-SprawlResult doc_context_get(sprawl_doc *d, uint64_t writer, uint32_t *max_seq_out);
+SprawlResult doc_context_get(sprawl_doc *d, u64 writer, u32 *max_seq_out);
 
 #endif // SPRAWL_DOC_H_

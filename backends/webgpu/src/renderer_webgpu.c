@@ -5,18 +5,19 @@
 #include <webgpu/webgpu.h>
 #include "renderer.h"
 #include "shaders.h"
+#include "sprawl_types.h"
 
 #define UNUSED(x) (void)(x)
 #define MAX_FRAMES_IN_FLIGHT 2
 
 typedef struct {
-    float viewport[2];
-    float _pad[2];
+    f32 viewport[2];
+    f32 _pad[2];
 } uniform_buffer;
 
 static struct {
     RendererStatus status;   
-    uint32_t width, height;
+    u32 width, height;
     WGPUInstance instance;
     WGPUAdapter adapter;
     WGPUSurface surface;
@@ -28,14 +29,14 @@ static struct {
     WGPUBindGroup bind_group;
     WGPUBuffer uniform_buf;
     WGPUBuffer point_buf;
-    uint32_t point_buf_cap;
+    u32 point_buf_cap;
     WGPUBuffer stroke_buf;
-    uint32_t stroke_buf_cap;
-    uint64_t storage_buffer_size_limit;
+    u32 stroke_buf_cap;
+    u64 storage_buffer_size_limit;
     int frames_in_flight;
     bool surface_stale;
 
-    uint32_t generation;
+    u32 generation;
 
     // timestamps 
     bool has_timestamps;
@@ -44,7 +45,7 @@ static struct {
     WGPUBuffer ts_readback_buf;
     bool ts_readback_pending;
     bool has_gpu_time;
-    uint64_t last_gpu_time;
+    u64 last_gpu_time;
 } r;
 
 static void log_error(WGPUStringView msg) {
@@ -132,7 +133,7 @@ static void handle_timestamp_readback_buffer_map(
         return;
     }
 
-    const uint64_t *ts = wgpuBufferGetConstMappedRange(r.ts_readback_buf, 0, 16);
+    const u64 *ts = wgpuBufferGetConstMappedRange(r.ts_readback_buf, 0, 16);
     if (ts[1] >= ts[0]) r.last_gpu_time = ts[1] - ts[0];
     wgpuBufferUnmap(r.ts_readback_buf);
     r.has_gpu_time = true;
@@ -166,8 +167,8 @@ static void configure_surface(void) {
 
 static void write_uniforms(void) {
     uniform_buffer uniform_data = {0};
-    uniform_data.viewport[0] = (float)r.width;
-    uniform_data.viewport[1] = (float)r.height;
+    uniform_data.viewport[0] = (f32)r.width;
+    uniform_data.viewport[1] = (f32)r.height;
     wgpuQueueWriteBuffer(r.queue, r.uniform_buf, 0, &uniform_data, sizeof(uniform_buffer));
 }
 
@@ -241,14 +242,14 @@ static void init_resources(void) {
         r.ts_qs = timestamp_qs;
 
         WGPUBufferDescriptor resolve_desc = WGPU_BUFFER_DESCRIPTOR_INIT;
-        resolve_desc.size = sizeof(uint8_t) * 16;
+        resolve_desc.size = sizeof(u8) * 16;
         resolve_desc.usage = WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc;
         resolve_desc.label = (WGPUStringView){ "timestamp resolve buffer", WGPU_STRLEN };
         WGPUBuffer resolve_buf = wgpuDeviceCreateBuffer(r.device, &resolve_desc);
         r.ts_resolve_buf = resolve_buf;
 
         WGPUBufferDescriptor readback_desc = WGPU_BUFFER_DESCRIPTOR_INIT;
-        readback_desc.size = sizeof(uint8_t) * 16;
+        readback_desc.size = sizeof(u8) * 16;
         readback_desc.usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst;
         readback_desc.label = (WGPUStringView){ "timestamp readback buffer", WGPU_STRLEN };
         WGPUBuffer readback_buf = wgpuDeviceCreateBuffer(r.device, &readback_desc);
@@ -427,7 +428,7 @@ static void request_adapter(void) {
     wgpuInstanceRequestAdapter(r.instance, &options, cb);
 }
 
-void renderer_init(const void *target, uint32_t width, uint32_t height) {
+void renderer_init(const void *target, u32 width, u32 height) {
     r.status = RendererStatus_Uninitialized;
     r.width = width;
     r.height = height;
@@ -470,7 +471,7 @@ void renderer_init(const void *target, uint32_t width, uint32_t height) {
     request_adapter();
 }
 
-void renderer_resize(uint32_t w, uint32_t h) {
+void renderer_resize(u32 w, u32 h) {
     r.width = w;
     r.height = h;
 
@@ -479,12 +480,12 @@ void renderer_resize(uint32_t w, uint32_t h) {
     r.surface_stale = true;
 }
 
-static bool grow_and_copy_point_buffer(uint32_t requested_points) {
-    uint64_t old_size = r.point_buf_cap * sizeof(sprawl_point);
-    uint32_t cap = r.point_buf_cap;
+static bool grow_and_copy_point_buffer(u32 requested_points) {
+    u64 old_size = r.point_buf_cap * sizeof(sprawl_point);
+    u32 cap = r.point_buf_cap;
     while (cap < requested_points) {
         cap *= 2;
-        if ((uint64_t)cap * sizeof(sprawl_point) > r.storage_buffer_size_limit) {
+        if ((u64)cap * sizeof(sprawl_point) > r.storage_buffer_size_limit) {
             log_error((WGPUStringView) { "requested point buffer size exceeds device limits", WGPU_STRLEN });
             r.status = RendererStatus_Error;
             return false;
@@ -511,11 +512,11 @@ static bool grow_and_copy_point_buffer(uint32_t requested_points) {
     return true;
 }
 
-static bool grow_stroke_buffer(uint32_t requested_strokes) {
-    uint32_t cap = r.stroke_buf_cap;
+static bool grow_stroke_buffer(u32 requested_strokes) {
+    u32 cap = r.stroke_buf_cap;
     while (cap < requested_strokes) {
         cap *= 2; 
-        if ((uint64_t)cap * sizeof(sprawl_rendered_stroke) > r.storage_buffer_size_limit) {
+        if ((u64)cap * sizeof(sprawl_rendered_stroke) > r.storage_buffer_size_limit) {
             log_error((WGPUStringView) { "requested stroke buffer size exceeds device limits", WGPU_STRLEN });
             r.status = RendererStatus_Error;
             return false;
@@ -535,7 +536,7 @@ static bool grow_stroke_buffer(uint32_t requested_strokes) {
     return true;
 }
 
-int renderer_upload_points(const sprawl_point *points, uint32_t first, uint32_t count) {
+int renderer_upload_points(const sprawl_point *points, u32 first, u32 count) {
     if (r.status != RendererStatus_Ready) return 1;
     if (first + count > r.point_buf_cap) { 
         if (!grow_and_copy_point_buffer(first + count)) return 1;
@@ -552,7 +553,7 @@ bool renderer_can_frame(void) {
     );
 }
 
-int renderer_frame(const sprawl_rendered_stroke *strokes, uint32_t count, const float clear_rgba[4]) {
+int renderer_frame(const sprawl_rendered_stroke *strokes, u32 count, const f32 clear_rgba[4]) {
     if (!renderer_can_frame()) return -1;
 
     if (count > r.stroke_buf_cap) {
@@ -611,7 +612,7 @@ int renderer_frame(const sprawl_rendered_stroke *strokes, uint32_t count, const 
     wgpuRenderPassEncoderSetPipeline(render_pass, r.pipeline);
     wgpuRenderPassEncoderSetBindGroup(render_pass, 0, r.bind_group, 0, NULL);
 
-    for (uint32_t i = 0; i < count; i++) {
+    for (u32 i = 0; i < count; i++) {
         const sprawl_rendered_stroke *s = &strokes[i];
         if (s->points_count < 2) continue; 
         wgpuRenderPassEncoderDraw(render_pass, 
@@ -735,7 +736,7 @@ RendererStatus renderer_status(void) {
     return r.status;
 }
 
-int renderer_gpu_time_ns(uint64_t *ns) {
+int renderer_gpu_time_ns(u64 *ns) {
     if (!r.has_timestamps || r.status != RendererStatus_Ready || !r.has_gpu_time) return 1;
     *ns = r.last_gpu_time;
     return 0;

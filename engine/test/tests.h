@@ -2,27 +2,27 @@
 #define SPRAWL_TESTS_H_
 
 #include <stdint.h>
-#include <stdio.h>
+#include <stdio.h> //IWYU pragma: export
 #include <time.h>
 #include "bytes.h"
 
 void test_page(void);
-void test_mem_io(uint64_t seed);
-void test_cache(uint64_t seed);
-void test_btree(uint64_t seed);
-void test_crc32c(uint64_t seed);
-void test_freelist(uint64_t seed);
-void test_store(uint64_t seed);
+void test_mem_io(u64 seed);
+void test_cache(u64 seed);
+void test_btree(u64 seed);
+void test_crc32c(u64 seed);
+void test_freelist(u64 seed);
+void test_store(u64 seed);
 
-void test_doc(uint64_t seed);
+void test_doc(u64 seed);
 
-static double now_s(void) {
+static f64 now_s(void) {
     struct timespec ts;
     timespec_get(&ts, TIME_UTC);
-    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+    return (f64)ts.tv_sec + (f64)ts.tv_nsec * 1e-9;
 }
 
-#define TIMED(call) do { double t0_ = now_s(); call; \
+#define TIMED(call) do { f64 t0_ = now_s(); call; \
     printf("%-44s %8.1f ms\n", #call, (now_s() - t0_) * 1e3); } while (0)
 
 #define RUN(cache, r, expr) \

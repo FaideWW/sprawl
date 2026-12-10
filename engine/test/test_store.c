@@ -26,27 +26,27 @@ static mem_io m;
 
 // cache
 static sprawl_cache_slot slots[TEST_CACHE_SLOTS_MAX];
-static uint8_t pages[TEST_CACHE_SLOTS_MAX][PAGE_SIZE_BYTES];
+static u8 pages[TEST_CACHE_SLOTS_MAX][PAGE_SIZE_BYTES];
 static sprawl_cache c;
 static sprawl_store s;
 
 // store
 static sprawl_table tables[STORE_TABLES_MAX];
 static sprawl_table bad[STORE_TABLES_MAX];
-static uint8_t doc_a[16];
-static uint8_t doc_b[16];
+static u8 doc_a[16];
+static u8 doc_b[16];
 
 // model
-static uint32_t batches;
-static uint32_t batches_max;
-static uint64_t seq_model;
-static uint32_t batches_at[SEQ_MAX];
+static u32 batches;
+static u32 batches_max;
+static u64 seq_model;
+static u32 batches_at[SEQ_MAX];
 
 // test scratch
 static bool seen[MEM_IO_PAGES_MAX];
-static uint8_t table_count;
-static const uint8_t *doc;
-static uint32_t patch_case;
+static u8 table_count;
+static const u8 *doc;
+static u32 patch_case;
 
 // reset store state
 static void restart(void) {
@@ -55,7 +55,7 @@ static void restart(void) {
 }
 
 // reset model state
-static void fresh(uint64_t *rng) {
+static void fresh(u64 *rng) {
     mem_io_init(&m, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
     restart();
     batches = 0;
@@ -65,12 +65,12 @@ static void fresh(uint64_t *rng) {
 }
 
 // insert one key into the document
-static SprawlResult insert_one(sprawl_tree *t, uint32_t key) {
-    uint8_t k[KEY_SIZE_MAX] = {0};
-    uint8_t v[VALUE_SIZE_MAX] = {0};
+static SprawlResult insert_one(sprawl_tree *t, u32 key) {
+    u8 k[KEY_SIZE_MAX] = {0};
+    u8 v[VALUE_SIZE_MAX] = {0};
     put_u32be(k, key);
     put_u32be(v, key * 7 + 1);
-    uint32_t n = 2u * t->height + 1;
+    u32 n = 2u * t->height + 1;
 
     SprawlResult r;
     RUN(&c, r, cache_reserve(&c, n + FL_RESERVE(n)));
@@ -87,7 +87,7 @@ static SprawlResult insert_one(sprawl_tree *t, uint32_t key) {
     return SprawlResult_OK;
 }
 
-static void insert_one_ok(sprawl_tree *t, uint32_t key) {
+static void insert_one_ok(sprawl_tree *t, u32 key) {
     SprawlResult r = insert_one(t, key);
     CHECK(r == SprawlResult_OK);
 }
@@ -96,7 +96,7 @@ static void insert_one_ok(sprawl_tree *t, uint32_t key) {
 static void insert_batch(void) {
     CHECK(table_count > 0);
     sprawl_tree *t = &s.trees[batches % table_count];
-    for (uint32_t i = 0; i < BATCH_SIZE ; i++) {
+    for (u32 i = 0; i < BATCH_SIZE ; i++) {
         insert_one_ok(t, batches * BATCH_SIZE + i);
     }
     batches++;
@@ -104,7 +104,7 @@ static void insert_batch(void) {
 }
 
 // create and verify success
-static void create_ok(const uint8_t *d, uint8_t count) {
+static void create_ok(const u8 *d, u8 count) {
     table_count = count;
     doc = d;
     SprawlResult r;
@@ -120,7 +120,7 @@ static void persist_ok(void) {
     RUN(&c, r, store_persist(&s));
     CHECK(r == SprawlResult_OK);
 
-    for (uint32_t i = 0; i < MEM_IO_PAGES_MAX; i++) {
+    for (u32 i = 0; i < MEM_IO_PAGES_MAX; i++) {
         CHECK(!m.unflushed[i]);
     }
 
@@ -131,12 +131,12 @@ static void persist_ok(void) {
 
 // check that document tree contents match the test model's data
 static void check_data(void) {
-    for (uint32_t b = 0; b < batches_max; b++) {
+    for (u32 b = 0; b < batches_max; b++) {
         const sprawl_tree *t = &s.trees[b % table_count];
-        for (uint32_t j = 0; j < BATCH_SIZE; j++) {
-            uint32_t key = (b * BATCH_SIZE) + j;
-            uint8_t k[KEY_SIZE_MAX] = {0};
-            uint8_t v[VALUE_SIZE_MAX] = {0};
+        for (u32 j = 0; j < BATCH_SIZE; j++) {
+            u32 key = (b * BATCH_SIZE) + j;
+            u8 k[KEY_SIZE_MAX] = {0};
+            u8 v[VALUE_SIZE_MAX] = {0};
             put_u32be(k, key);
             bool found;
             SprawlResult r;
@@ -152,7 +152,7 @@ static void check_data(void) {
     }
 }
 
-static void visit(void *ctx, uint64_t n) {
+static void visit(void *ctx, u64 n) {
     (void)ctx;
     CHECK(2 <= n && n < s.f.page_count);
     CHECK(!seen[n]);
@@ -164,29 +164,29 @@ static void visit(void *ctx, uint64_t n) {
 static void check_partition(void) {
     memset(seen, 0, sizeof(seen));
     SprawlResult r;
-    for (uint32_t i = 0; i < s.table_count; i++) {
+    for (u32 i = 0; i < s.table_count; i++) {
         btree_check_state bcs = {0};
-        uint64_t entries;
+        u64 entries;
         RUN(&c, r, btree_check(&c, &s.trees[i], &bcs, visit, NULL, &entries));
         CHECK(r == SprawlResult_OK);
 
-        uint64_t expected = 0;
-        for (uint32_t b = i; b < batches; b += table_count) expected += BATCH_SIZE;
+        u64 expected = 0;
+        for (u32 b = i; b < batches; b += table_count) expected += BATCH_SIZE;
         CHECK(entries == expected); 
     }
     
     freelist_check_state flcs = {0};
-    uint64_t fl_entries;
+    u64 fl_entries;
     RUN(&c, r, freelist_check(&s.f, &flcs, visit, NULL, &fl_entries));
     CHECK(r == SprawlResult_OK);
         
-    for (uint64_t n = 2; n < s.f.page_count; n++) {
+    for (u64 n = 2; n < s.f.page_count; n++) {
         CHECK(seen[n]);
     }
 }
 
 // attempt to open the saved document and return the response
-static SprawlResult reopen(const sprawl_table *t, uint8_t count) {
+static SprawlResult reopen(const sprawl_table *t, u8 count) {
     restart();
     SprawlResult r;
     RUN(&c, r, store_open(&s, &c, t, count));
@@ -196,13 +196,13 @@ static SprawlResult reopen(const sprawl_table *t, uint8_t count) {
 // open the saved document and verify its integrity. 
 // opened document must have seq_num between seq_lo and seq_hi.
 // advances the model to the opened document
-static uint64_t reopen_ok(uint64_t seq_lo, uint64_t seq_hi) {
+static u64 reopen_ok(u64 seq_lo, u64 seq_hi) {
     CHECK(reopen(tables, table_count) == SprawlResult_OK);
     CHECK(seq_lo <= s.seq_num && s.seq_num <= seq_hi);
     CHECK(memcmp(s.doc_id, doc, 16) == 0);
     CHECK(batches_at[s.seq_num] != UINT32_MAX);
 
-    for (uint32_t i = 0; i < MEM_IO_PAGES_MAX; i++) {
+    for (u32 i = 0; i < MEM_IO_PAGES_MAX; i++) {
         CHECK(!m.unflushed[i]);
     }
 
@@ -214,21 +214,21 @@ static uint64_t reopen_ok(uint64_t seq_lo, uint64_t seq_hi) {
     return s.seq_num;
 }
 
-static void damage(uint64_t *rng, uint64_t page_num) {
+static void damage(u64 *rng, u64 page_num) {
     m.pages[page_num][rng_next(rng) % PAGE_SIZE_BYTES] ^= 0xFF;
 }
 
 // verify that corrupting either page does not brick the entire file.
 // at most, one persist is lost (if the newer superblock is damaged)
-static void each_page_loss(uint64_t *rng, void (*mutate)(uint64_t *,uint64_t)) {
-    uint64_t newest = seq_model;
-    uint64_t opened[2];
+static void each_page_loss(u64 *rng, void (*mutate)(u64 *,u64)) {
+    u64 newest = seq_model;
+    u64 opened[2];
 
     // find the persists for both pages. we force reopen to load each 
     // page by invalidating the other one, and then record the seq_num 
     // of the valid page.
-    for (uint64_t p = 0; p < 2; p++) {
-        uint8_t saved[PAGE_SIZE_BYTES];
+    for (u64 p = 0; p < 2; p++) {
+        u8 saved[PAGE_SIZE_BYTES];
         memcpy(saved, m.pages[p], PAGE_SIZE_BYTES);
         mutate(rng, p);
 
@@ -240,8 +240,8 @@ static void each_page_loss(uint64_t *rng, void (*mutate)(uint64_t *,uint64_t)) {
         memcpy(m.pages[p], saved, PAGE_SIZE_BYTES);
     }
 
-    uint64_t lo = opened[0] < opened[1] ? opened[0] : opened[1];
-    uint64_t hi = opened[0] < opened[1] ? opened[1] : opened[0];
+    u64 lo = opened[0] < opened[1] ? opened[0] : opened[1];
+    u64 hi = opened[0] < opened[1] ? opened[1] : opened[0];
     CHECK(hi == newest);
     CHECK(lo == newest - 1);
 
@@ -249,9 +249,9 @@ static void each_page_loss(uint64_t *rng, void (*mutate)(uint64_t *,uint64_t)) {
 }
 
 // new documents open at seq 1 with no rows
-static void test_store_new_document_is_empty(uint64_t *rng) {
-    const uint8_t counts[] = { 0, 1, 2, STORE_TABLES_MAX };
-    for (uint32_t i = 0; i < sizeof(counts); i++) {
+static void test_store_new_document_is_empty(u64 *rng) {
+    const u8 counts[] = { 0, 1, 2, STORE_TABLES_MAX };
+    for (u32 i = 0; i < sizeof(counts); i++) {
         fresh(rng);
         create_ok(doc_a, counts[i]);
         reopen_ok(1, 1);
@@ -259,10 +259,10 @@ static void test_store_new_document_is_empty(uint64_t *rng) {
 }
 
 // after any sequence of persists, reopening the file always matches the most recent
-static void test_store_reopen(uint64_t *rng, uint8_t count) {
+static void test_store_reopen(u64 *rng, u8 count) {
     fresh(rng);
     create_ok(doc_a, count);
-    for (uint32_t i = 0; i < 16; i++) {
+    for (u32 i = 0; i < 16; i++) {
         if (rng_next(rng) % 4 != 0) insert_batch();
         persist_ok();
         if (rng_next(rng) % 2 == 0) reopen_ok(seq_model, seq_model);
@@ -271,12 +271,12 @@ static void test_store_reopen(uint64_t *rng, uint8_t count) {
 }
 
 // superblock damage should lose at most one persist of writes
-static void test_store_damaged_superblock(uint64_t *rng) {
+static void test_store_damaged_superblock(u64 *rng) {
     fresh(rng);
     create_ok(doc_a, 2);
     each_page_loss(rng, damage);
 
-    for (uint32_t i = 0; i < 6; i++) {
+    for (u32 i = 0; i < 6; i++) {
         insert_batch();
         persist_ok();
         each_page_loss(rng, damage);
@@ -285,18 +285,18 @@ static void test_store_damaged_superblock(uint64_t *rng) {
 
 // a damaged superblock should be replaced with a corrected one 
 // on the next persist
-static void test_store_superblock_repair(uint64_t *rng) {
+static void test_store_superblock_repair(u64 *rng) {
     fresh(rng);
     create_ok(doc_a, 2);
-    for (uint32_t i = 0; i < 3; i++) {
+    for (u32 i = 0; i < 3; i++) {
         insert_batch();
         persist_ok();
     }
 
-    uint64_t newest = seq_model;
+    u64 newest = seq_model;
 
     // damage the newer page to force-open the older one
-    uint8_t saved[PAGE_SIZE_BYTES];
+    u8 saved[PAGE_SIZE_BYTES];
     memcpy(saved, m.pages[0], PAGE_SIZE_BYTES);
     damage(rng, 0);
 
@@ -317,7 +317,7 @@ static void test_store_superblock_repair(uint64_t *rng) {
 
 // files with no superblock (or with damage to both superblocks) should 
 // refuse to open
-static void test_store_no_superblock(uint64_t *rng) {
+static void test_store_no_superblock(u64 *rng) {
     fresh(rng);
     // open a file that has never been created
     CHECK(reopen(tables, 2) == SprawlResult_Corrupt);
@@ -334,7 +334,7 @@ static void test_store_no_superblock(uint64_t *rng) {
 }
 
 // creating a new file on top of an old one should refuse to open
-static void test_store_document_overwrite(uint64_t *rng) {
+static void test_store_document_overwrite(u64 *rng) {
     fresh(rng);
     create_ok(doc_a, 2);
     insert_batch();
@@ -345,7 +345,7 @@ static void test_store_document_overwrite(uint64_t *rng) {
 }
 
 // opening documents with mismatched table data should fail
-static void test_store_bad_tables(uint64_t *rng) {
+static void test_store_bad_tables(u64 *rng) {
     fresh(rng);
     create_ok(doc_a, 2);
     insert_batch();
@@ -378,18 +378,18 @@ static void test_store_bad_tables(uint64_t *rng) {
 
 // io errors on open are reported correctly to the caller 
 // as IOError
-static void test_store_open_io_error(uint64_t *rng) {
+static void test_store_open_io_error(u64 *rng) {
     fresh(rng);
     create_ok(doc_a, 2);
     insert_batch();
     persist_ok();
 
-    uint64_t newest = seq_model;
+    u64 newest = seq_model;
 
     // force failures on the kth io call, increasing k until 
     // open returns OK
-    for (uint64_t k = 1;; k++) {
-        uint64_t fail_at = m.calls + k;
+    for (u64 k = 1;; k++) {
+        u64 fail_at = m.calls + k;
         m.fail_call = fail_at;
         SprawlResult r = reopen(tables, table_count);
         m.fail_call = 0;
@@ -411,8 +411,8 @@ static void test_store_open_io_error(uint64_t *rng) {
 // io errors on persist are reported correctly to the caller 
 // as IOError. the store latches into a failed state and does 
 // not re-attempt to persist when asked (until re-opened)
-static void test_store_persist_io_error(uint64_t *rng) {
-    for (uint64_t k = 1;; k++) {
+static void test_store_persist_io_error(u64 *rng) {
+    for (u64 k = 1;; k++) {
         fresh(rng);
         create_ok(doc_a, 2);
         insert_batch();
@@ -422,11 +422,11 @@ static void test_store_persist_io_error(uint64_t *rng) {
         // that was just persisted to"
         if (rng_next(rng) % 2 == 0) reopen_ok(seq_model, seq_model);
 
-        uint64_t before = seq_model;
+        u64 before = seq_model;
         insert_batch();
         batches_at[before + 1] = batches;
         
-        uint64_t fail_at = m.calls + k;
+        u64 fail_at = m.calls + k;
         m.fail_call = fail_at;
         SprawlResult r;
         RUN(&c, r, store_persist(&s));
@@ -453,11 +453,11 @@ static void test_store_persist_io_error(uint64_t *rng) {
 }
 
 // violate a superblock invariant and write a valid checksum to the given page.
-static void patch(uint64_t *rng, uint64_t page_num) {
-    uint8_t *p = m.pages[page_num];
-    uint8_t *t1 = p + SB_OFFSET_TABLES + SB_TABLE_SIZE;
-    uint64_t seq = get_u64le(p + SB_OFFSET_SEQNUM);
-    uint64_t page_count = get_u64le(p + SB_OFFSET_PAGECOUNT);
+static void patch(u64 *rng, u64 page_num) {
+    u8 *p = m.pages[page_num];
+    u8 *t1 = p + SB_OFFSET_TABLES + SB_TABLE_SIZE;
+    u64 seq = get_u64le(p + SB_OFFSET_SEQNUM);
+    u64 page_count = get_u64le(p + SB_OFFSET_PAGECOUNT);
 
     switch (patch_case) {
         // bad pagecount
@@ -495,7 +495,7 @@ static void patch(uint64_t *rng, uint64_t page_num) {
 
 // a superblock with a valid checksum but still contains bad data is 
 // skipped
-static void test_store_invalid_superblock(uint64_t *rng) {
+static void test_store_invalid_superblock(u64 *rng) {
     // an empty document can only have a bad pagecount
     fresh(rng);
     create_ok(doc_a, 2);
@@ -505,7 +505,7 @@ static void test_store_invalid_superblock(uint64_t *rng) {
 
     fresh(rng);
     create_ok(doc_a, 2);
-    for (uint32_t i = 0; i < 3; i++) {
+    for (u32 i = 0; i < 3; i++) {
         insert_batch();
         persist_ok();
     }
@@ -515,16 +515,16 @@ static void test_store_invalid_superblock(uint64_t *rng) {
     }
 }
 
-static void test_store_superblock_format(uint64_t *rng) {
+static void test_store_superblock_format(u64 *rng) {
     fresh(rng);
     create_ok(doc_a, 2);
-    for (uint32_t i = 0; i < 3; i++) {
+    for (u32 i = 0; i < 3; i++) {
         insert_batch();
         persist_ok();
     }
 
     // three persists puts us at seq 4 => page 0
-    const uint8_t *p = m.pages[0];
+    const u8 *p = m.pages[0];
     CHECK(get_u32le(p) == crc32c(p + 4, PAGE_SIZE_BYTES - 4)); // checksum
     CHECK(p[4] == 1);                           // kind: superblock
     CHECK(p[5] == 0);                           // table: none
@@ -534,7 +534,7 @@ static void test_store_superblock_format(uint64_t *rng) {
     CHECK(memcmp(p + 40, doc_a, 16) == 0);      // doc_id
 
     // seq_num, in LE byte order
-    static const uint8_t seq_bytes[8] = {4, 0, 0, 0, 0, 0, 0, 0};
+    static const u8 seq_bytes[8] = {4, 0, 0, 0, 0, 0, 0, 0};
     CHECK(memcmp(p + 56, seq_bytes, 8) == 0);
 
     fl_cursor head = freelist_head(&s.f);
@@ -543,8 +543,8 @@ static void test_store_superblock_format(uint64_t *rng) {
     CHECK(get_u32le(p + 80) == head.remaining);
     CHECK(p[84] == 2);                          // table_count
 
-    for (uint32_t i = 0; i < 2; i++) {
-        const uint8_t *t = p + 88 + (16 * i);
+    for (u32 i = 0; i < 2; i++) {
+        const u8 *t = p + 88 + (16 * i);
         CHECK(get_u64le(t) == s.trees[i].root);
         CHECK(t[8] == i + 1);                   // table_id
         CHECK(t[9] == s.trees[i].height);
@@ -557,7 +557,7 @@ static void test_store_superblock_format(uint64_t *rng) {
 // all other unflushed pages are dropped
 static void crash_keep_superblocks(void) {
     CHECK(m.request_queue_size == 0);
-    for (uint32_t i = 0; i < MEM_IO_PAGES_MAX; i++) {
+    for (u32 i = 0; i < MEM_IO_PAGES_MAX; i++) {
         if (!m.unflushed[i]) continue;
         if (i < 2) memcpy(m.flushed[i], m.pages[i], PAGE_SIZE_BYTES);
         else memcpy(m.pages[i], m.flushed[i], PAGE_SIZE_BYTES);
@@ -568,17 +568,17 @@ static void crash_keep_superblocks(void) {
 // crashes during or after a persist should preserve the latest 
 // on-disk persist, or the persist in progress if it made it to disk
 // after the crash
-static void test_store_crash(uint64_t *rng) {
-    for (uint64_t i = 1;; i++) {
+static void test_store_crash(u64 *rng) {
+    for (u64 i = 1;; i++) {
         fresh(rng);
         create_ok(doc_a, 2);
         insert_batch();
         persist_ok();
 
-        uint64_t durable = seq_model;
+        u64 durable = seq_model;
 
         // power outage during a persist. any non-flushed page is at risk
-        uint64_t attempt = durable + 1;
+        u64 attempt = durable + 1;
         insert_batch();
         batches_at[attempt] = batches;
 
@@ -600,9 +600,9 @@ static void test_store_crash(uint64_t *rng) {
 
 static SprawlResult run_big_transaction(void) {
     batches_max = batches + BIG_TXN_BATCH_COUNT;
-    for (uint32_t i = batches; i < batches + BIG_TXN_BATCH_COUNT; i++) {
-        uint32_t idx = i % table_count;
-        for (uint32_t j = i * BATCH_SIZE; j < (i+1) * BATCH_SIZE; j++) {
+    for (u32 i = batches; i < batches + BIG_TXN_BATCH_COUNT; i++) {
+        u32 idx = i % table_count;
+        for (u32 j = i * BATCH_SIZE; j < (i+1) * BATCH_SIZE; j++) {
             SprawlResult r = insert_one(&s.trees[idx], j);
             if (r != SprawlResult_OK) return r;
         }
@@ -613,18 +613,18 @@ static SprawlResult run_big_transaction(void) {
 
 // aborting a transaction that forced early writes restores the 
 // store to its prior state
-static void test_txn_large_abort(uint64_t *rng) {
+static void test_txn_large_abort(u64 *rng) {
     SprawlResult r;
-    for (uint32_t k = 1;; k++) {
+    for (u32 k = 1;; k++) {
         fresh(rng);
         create_ok(doc_a, STORE_TABLES_MAX);
         insert_batch();
         persist_ok();
 
         
-        uint64_t last_writes = m.writes;
+        u64 last_writes = m.writes;
         txn_begin(&s);
-        uint64_t fail_at = m.calls + k;
+        u64 fail_at = m.calls + k;
         m.fail_call = fail_at;
         // fill the cache
         r = run_big_transaction();
@@ -662,7 +662,7 @@ static void test_txn_large_abort(uint64_t *rng) {
 
 // aborting a transaction after the disk refuses a write 
 // restores to pre-transaction state
-static void test_txn_disk_full(uint64_t *rng) {
+static void test_txn_disk_full(u64 *rng) {
     fresh(rng);
     create_ok(doc_a, STORE_TABLES_MAX);
     insert_batch();
@@ -670,8 +670,8 @@ static void test_txn_disk_full(uint64_t *rng) {
 
     txn_begin(&s);
 
-    uint64_t page_count = s.f.page_count;
-    m.pages_count = (uint32_t)s.f.page_count;
+    u64 page_count = s.f.page_count;
+    m.pages_count = (u32)s.f.page_count;
 
     SprawlResult r = run_big_transaction();
     CHECK(r == SprawlResult_NoSpace);
@@ -690,7 +690,7 @@ static void test_txn_disk_full(uint64_t *rng) {
 }
 
 // reopening after a crash mid-transaction restores pre-transaction state
-static void test_txn_crash(uint64_t *rng) {
+static void test_txn_crash(u64 *rng) {
     fresh(rng);
     create_ok(doc_a, STORE_TABLES_MAX);
     insert_batch();
@@ -698,8 +698,8 @@ static void test_txn_crash(uint64_t *rng) {
 
     txn_begin(&s);
 
-    uint64_t page_count = s.f.page_count;
-    uint64_t writes = m.writes;
+    u64 page_count = s.f.page_count;
+    u64 writes = m.writes;
     SprawlResult r = run_big_transaction();
     CHECK(r == SprawlResult_OK);
     CHECK(m.writes > writes);
@@ -710,7 +710,7 @@ static void test_txn_crash(uint64_t *rng) {
 }
 
 // a persisted transaction is durable
-static void test_txn_commit(uint64_t *rng) {
+static void test_txn_commit(u64 *rng) {
     fresh(rng);
     create_ok(doc_a, STORE_TABLES_MAX);
     insert_batch();
@@ -725,20 +725,20 @@ static void test_txn_commit(uint64_t *rng) {
     check_data();
     check_partition();
     persist_ok();
-    uint64_t page_count = s.f.page_count;
+    u64 page_count = s.f.page_count;
     reopen_ok(seq_model, seq_model);
     CHECK(s.f.page_count == page_count);
 }
 
-void test_store(uint64_t seed) {
-    for (uint8_t i = 0; i < 16; i++) {
-        doc_a[i] = (uint8_t)(0xA0 + i);
-        doc_b[i] = (uint8_t)(0xB0 + i);
+void test_store(u64 seed) {
+    for (u8 i = 0; i < 16; i++) {
+        doc_a[i] = (u8)(0xA0 + i);
+        doc_b[i] = (u8)(0xB0 + i);
     }
 
-    for (uint8_t i = 0; i < STORE_TABLES_MAX; i++) {
+    for (u8 i = 0; i < STORE_TABLES_MAX; i++) {
         tables[i] = (sprawl_table){
-            .id = (uint8_t)(i + 1),
+            .id = (u8)(i + 1),
             .key_size = TABLE_KEY_SIZE,
             .value_size = TABLE_VALUE_SIZE,
         };

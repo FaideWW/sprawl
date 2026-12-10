@@ -6,7 +6,7 @@
 #include "mem_io.h"
 
 typedef struct {
-    uint64_t counter;
+    u64 counter;
     bool freed[MEM_IO_PAGES_MAX];
     bool reusable[MEM_IO_PAGES_MAX];
 } simple_alloc;

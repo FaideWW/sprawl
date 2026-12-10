@@ -16,13 +16,13 @@ static void submit(sprawl_cache *c, sprawl_io_request *r) {
 
 // writes a dirty slot to the io adapter. the slot 
 // must be unpinned, since a pinned slot can still change
-static void write_slot(sprawl_cache *c, uint32_t idx) {
+static void write_slot(sprawl_cache *c, u32 idx) {
     CHECK(idx < c->slot_count);
     CHECK(!c->slots[idx].pinned);
     CHECK(c->slots[idx].state == SlotState_Dirty);
     CHECK(c->slots[idx].error == SprawlResult_OK);
-    uint64_t page_num = c->slots[idx].page_num;
-    uint8_t *page = c->pages[idx];
+    u64 page_num = c->slots[idx].page_num;
+    u8 *page = c->pages[idx];
 
     sprawl_page_header h;
     page_header_read(page, &h);
@@ -42,9 +42,9 @@ static void write_slot(sprawl_cache *c, uint32_t idx) {
     c->slots[idx].state = SlotState_Writing;
 }
 
-static uint32_t victim(sprawl_cache *c) {
-    for (uint32_t i = 0; i < c->slot_count * 2; i++) {
-        uint32_t idx = c->hand;
+static u32 victim(sprawl_cache *c) {
+    for (u32 i = 0; i < c->slot_count * 2; i++) {
+        u32 idx = c->hand;
         sprawl_cache_slot *s = &c->slots[idx];
         c->hand = (idx + 1) % c->slot_count;
 
@@ -59,8 +59,8 @@ static uint32_t victim(sprawl_cache *c) {
     return 0;
 }
 
-void cache_init(sprawl_cache *c, uint8_t (*pages)[PAGE_SIZE_BYTES], sprawl_cache_slot *slots, 
-                uint32_t slot_count, sprawl_io io) {
+void cache_init(sprawl_cache *c, u8 (*pages)[PAGE_SIZE_BYTES], sprawl_cache_slot *slots, 
+                u32 slot_count, sprawl_io io) {
     CHECK(pages != NULL);
     CHECK(slots != NULL);
     CHECK(slot_count > 0);
@@ -76,7 +76,7 @@ void cache_init(sprawl_cache *c, uint8_t (*pages)[PAGE_SIZE_BYTES], sprawl_cache
     c->raw_state = RawState_Idle;
     c->io = io;
 
-    for (uint32_t i = 0; i < c->slot_count; i++) {
+    for (u32 i = 0; i < c->slot_count; i++) {
         c->slots[i].page_num = 0;
         c->slots[i].state = SlotState_Free;
         c->slots[i].pinned = false;
@@ -85,13 +85,13 @@ void cache_init(sprawl_cache *c, uint8_t (*pages)[PAGE_SIZE_BYTES], sprawl_cache
     }
 }
 
-SprawlResult cache_reserve(sprawl_cache *c, uint32_t n) {
+SprawlResult cache_reserve(sprawl_cache *c, u32 n) {
     CHECK(c->reserved == 0);
     CHECK(n <= c->slot_count);
-    uint32_t ready = 0;
-    uint32_t in_progress = 0;
+    u32 ready = 0;
+    u32 in_progress = 0;
     SprawlResult failed = SprawlResult_OK;
-    for (uint32_t i = 0; i < c->slot_count; i++) {
+    for (u32 i = 0; i < c->slot_count; i++) {
         sprawl_cache_slot *s = &c->slots[i];
         CHECK(!s->pinned);
         if (s->state == SlotState_Dirty && s->error != SprawlResult_OK) { 
@@ -109,7 +109,7 @@ SprawlResult cache_reserve(sprawl_cache *c, uint32_t n) {
         return SprawlResult_OK; 
     }
 
-    uint32_t i = 0;
+    u32 i = 0;
     // write dirty slots early to make room
     while (ready + in_progress < n) {
         CHECK(i < c->slot_count);
@@ -124,8 +124,8 @@ SprawlResult cache_reserve(sprawl_cache *c, uint32_t n) {
     return SprawlResult_Pending;
 }
 
-static uint32_t cache_find(sprawl_cache *c, uint64_t page_num) {
-    uint32_t i = 0;
+static u32 cache_find(sprawl_cache *c, u64 page_num) {
+    u32 i = 0;
     while (i < c->slot_count) {
         if (c->slots[i].state != SlotState_Free && c->slots[i].page_num == page_num) return i;
         i++;
@@ -134,9 +134,9 @@ static uint32_t cache_find(sprawl_cache *c, uint64_t page_num) {
     return i;
 }
 
-SprawlResult cache_pin(sprawl_cache *c, uint64_t page_num, PageKind kind, uint8_t table, uint8_t **page_out) {
+SprawlResult cache_pin(sprawl_cache *c, u64 page_num, PageKind kind, u8 table, u8 **page_out) {
     CHECK(page_out != NULL);
-    uint32_t idx = cache_find(c, page_num);
+    u32 idx = cache_find(c, page_num);
     if (idx < c->slot_count) {
         // cache hit; re-verify the cached page is what the caller requested
         if (c->slots[idx].state == SlotState_Reading) {
@@ -177,14 +177,14 @@ SprawlResult cache_pin(sprawl_cache *c, uint64_t page_num, PageKind kind, uint8_
     return SprawlResult_OK;
 }
 
-uint8_t *cache_pin_new(sprawl_cache *c, uint64_t page_num) {
-    uint32_t existing = cache_find(c, page_num);
+u8 *cache_pin_new(sprawl_cache *c, u64 page_num) {
+    u32 existing = cache_find(c, page_num);
     CHECK(existing == c->slot_count);
     CHECK(c->reserved > 0);
 
-    uint32_t idx = victim(c);
+    u32 idx = victim(c);
     c->slots[idx].state = SlotState_Free;
-    uint8_t *page = c->pages[idx];
+    u8 *page = c->pages[idx];
 
     memset(page, 0, PAGE_SIZE_BYTES);
 
@@ -199,8 +199,8 @@ uint8_t *cache_pin_new(sprawl_cache *c, uint64_t page_num) {
     return page;
 }
 
-uint8_t *cache_pinned(sprawl_cache *c, uint64_t page_num) {
-    uint32_t existing = cache_find(c, page_num);
+u8 *cache_pinned(sprawl_cache *c, u64 page_num) {
+    u32 existing = cache_find(c, page_num);
     CHECK(existing < c->slot_count);
     CHECK(c->slots[existing].pinned == true);
     return c->pages[existing];
@@ -208,11 +208,11 @@ uint8_t *cache_pinned(sprawl_cache *c, uint64_t page_num) {
 
 void cache_poll(sprawl_cache *c) {
     sprawl_io_completion completions[CACHE_COMPLETION_BUFFER_SIZE]; 
-    uint32_t completed = c->io.complete(c->io.ctx, completions, CACHE_COMPLETION_BUFFER_SIZE);
+    u32 completed = c->io.complete(c->io.ctx, completions, CACHE_COMPLETION_BUFFER_SIZE);
    
     CHECK(completed <= c->in_flight);
     c->in_flight -= completed;
-    for (uint32_t i = 0; i < completed; i++) {
+    for (u32 i = 0; i < completed; i++) {
         sprawl_io_completion *comp = &completions[i];
         if (comp->tag == CACHE_TAG_RAW) {
             CHECK(c->raw_state == RawState_InFlight);
@@ -248,16 +248,16 @@ void cache_poll(sprawl_cache *c) {
     }
 }
 
-static uint32_t slot_of(sprawl_cache *c, const uint8_t *page) {
+static u32 slot_of(sprawl_cache *c, const u8 *page) {
     ptrdiff_t offset = (page - c->pages[0]);
     CHECK(offset >= 0);
     CHECK(offset < (ptrdiff_t)c->slot_count * PAGE_SIZE_BYTES);
     CHECK(offset % PAGE_SIZE_BYTES == 0);
-    return (uint32_t)(offset / PAGE_SIZE_BYTES);
+    return (u32)(offset / PAGE_SIZE_BYTES);
 }
 
-void cache_mark_dirty(sprawl_cache *c, uint8_t *page) {
-    uint32_t idx = slot_of(c, page);
+void cache_mark_dirty(sprawl_cache *c, u8 *page) {
+    u32 idx = slot_of(c, page);
     
     sprawl_cache_slot *slot = &c->slots[idx];
     CHECK(slot->pinned);
@@ -270,10 +270,10 @@ void cache_mark_dirty(sprawl_cache *c, uint8_t *page) {
     slot->state = SlotState_Dirty;
 }
 
-void cache_cow(sprawl_cache *c, uint8_t *page, uint64_t page_num_new) {
-    uint32_t exist = cache_find(c, page_num_new);
+void cache_cow(sprawl_cache *c, u8 *page, u64 page_num_new) {
+    u32 exist = cache_find(c, page_num_new);
     CHECK(exist == c->slot_count);
-    uint32_t idx = slot_of(c, page);
+    u32 idx = slot_of(c, page);
 
     sprawl_cache_slot *slot = &c->slots[idx];
     CHECK(slot->pinned);
@@ -290,8 +290,8 @@ void cache_cow(sprawl_cache *c, uint8_t *page, uint64_t page_num_new) {
     slot->state = SlotState_Dirty;
 }
 
-void cache_drop(sprawl_cache *c, const uint8_t *page) {
-    uint32_t idx = slot_of(c, page);
+void cache_drop(sprawl_cache *c, const u8 *page) {
+    u32 idx = slot_of(c, page);
     sprawl_cache_slot *slot = &c->slots[idx];
     CHECK(slot->state == SlotState_Clean || slot->state == SlotState_Dirty);
 
@@ -301,7 +301,7 @@ void cache_drop(sprawl_cache *c, const uint8_t *page) {
 }
 
 void cache_unpin_all(sprawl_cache *c) {
-    for (uint32_t i = 0; i < c->slot_count; i++) {
+    for (u32 i = 0; i < c->slot_count; i++) {
         if (c->slots[i].state == SlotState_Failed) c->slots[i].state = SlotState_Free;
         c->slots[i].pinned = false;
     }
@@ -312,7 +312,7 @@ void cache_unpin_all(sprawl_cache *c) {
 SprawlResult cache_write_dirty(sprawl_cache *c) {
     bool pending = false;
     SprawlResult failed = SprawlResult_OK;
-    for (uint32_t i = 0; i < c->slot_count; i++) {
+    for (u32 i = 0; i < c->slot_count; i++) {
         sprawl_cache_slot *s = &c->slots[i];
         if (s->state == SlotState_Dirty && s->error != SprawlResult_OK) { 
             if (result_severity(s->error) > result_severity(failed)) failed = s->error; 
@@ -321,7 +321,7 @@ SprawlResult cache_write_dirty(sprawl_cache *c) {
     }
     if (failed != SprawlResult_OK) return failed;
 
-    for (uint32_t i = 0; i < c->slot_count; i++) {
+    for (u32 i = 0; i < c->slot_count; i++) {
         sprawl_cache_slot *s = &c->slots[i];
         if (s->state == SlotState_Dirty) {
             pending = true;
@@ -334,11 +334,11 @@ SprawlResult cache_write_dirty(sprawl_cache *c) {
     return pending ? SprawlResult_Pending : SprawlResult_OK;
 }
 
-SprawlResult cache_raw(sprawl_cache *c, IoOp op, uint64_t page_num, uint8_t *buf) {
+SprawlResult cache_raw(sprawl_cache *c, IoOp op, u64 page_num, u8 *buf) {
     if (c->raw_state == RawState_Idle) {
-        for (uint32_t i = 0; i < c->slot_count; i++) CHECK(c->slots[i].state != SlotState_Writing);
+        for (u32 i = 0; i < c->slot_count; i++) CHECK(c->slots[i].state != SlotState_Writing);
         sprawl_io_request r = {
-            .op = (uint8_t)op,
+            .op = (u8)op,
             .page = buf,
             .page_num = page_num,
             .tag = CACHE_TAG_RAW,
@@ -358,7 +358,7 @@ SprawlResult cache_flush(sprawl_cache *c) {
 
 void cache_drop_all(sprawl_cache *c) {
     CHECK(c->in_flight == 0);
-    for (uint32_t i = 0; i < c->slot_count; i++) {
+    for (u32 i = 0; i < c->slot_count; i++) {
         c->slots[i].state = SlotState_Free;
         c->slots[i].pinned = false;
         c->slots[i].referenced = false;

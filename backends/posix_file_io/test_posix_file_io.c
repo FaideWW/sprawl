@@ -52,11 +52,11 @@ static int file_diskfull_create(void) {
     return fd_wo;
 }
 
-static void test_pfio_round_trip(uint64_t *rng) {
+static void test_pfio_round_trip(u64 *rng) {
     sprawl_io_completion cq[QUEUE_SIZE_MAX];
-    uint64_t page_nums[5] = { 0, 5, 2, 3, 9 };
-    uint8_t page_bufs[5][PAGE_SIZE_BYTES] = {0};
-    uint8_t readback_bufs[5][PAGE_SIZE_BYTES];
+    u64 page_nums[5] = { 0, 5, 2, 3, 9 };
+    u8 page_bufs[5][PAGE_SIZE_BYTES] = {0};
+    u8 readback_bufs[5][PAGE_SIZE_BYTES];
     memset(readback_bufs, 0xAA, 5 * PAGE_SIZE_BYTES);
     sprawl_io_completion completions[QUEUE_SIZE_MAX];
     bool seen[256] = {0};
@@ -64,11 +64,11 @@ static void test_pfio_round_trip(uint64_t *rng) {
     posix_file_io_init(&f, fd, cq, QUEUE_SIZE_MAX);
     sprawl_io io = posix_file_io_adapter(&f);
 
-    uint32_t total_ops = 0;
+    u32 total_ops = 0;
     
-    for (uint32_t i = 0; i < 3; i++) { // intentionally leave pages 3 and 9 blank
-        for (uint32_t j = 0; j < PAGE_SIZE_BYTES; j++) {
-            page_bufs[i][j] = (uint8_t)rng_next(rng);
+    for (u32 i = 0; i < 3; i++) { // intentionally leave pages 3 and 9 blank
+        for (u32 j = 0; j < PAGE_SIZE_BYTES; j++) {
+            page_bufs[i][j] = (u8)rng_next(rng);
         }
 
         sprawl_io_request write_req = {
@@ -87,7 +87,7 @@ static void test_pfio_round_trip(uint64_t *rng) {
     };
     io.submit(io.ctx, &flush_req);
 
-    for (uint32_t i = 0; i < 5; i++) {
+    for (u32 i = 0; i < 5; i++) {
         sprawl_io_request read_req = {
             .op = IoOp_Read,
             .tag = total_ops++,
@@ -98,28 +98,28 @@ static void test_pfio_round_trip(uint64_t *rng) {
         io.submit(io.ctx, &read_req);
     }
 
-    uint32_t completed = io.complete(io.ctx, completions, QUEUE_SIZE_MAX);
+    u32 completed = io.complete(io.ctx, completions, QUEUE_SIZE_MAX);
     CHECK(completed == total_ops);
-    for (uint32_t i = 0; i < completed; i++) {
+    for (u32 i = 0; i < completed; i++) {
         CHECK(completions[i].result == SprawlResult_OK);
         CHECK(completions[i].tag < total_ops);
         seen[completions[i].tag] = true;
     }
 
-    for (uint32_t i = 0; i < total_ops; i++) {
+    for (u32 i = 0; i < total_ops; i++) {
         CHECK(seen[i]);
     }
 
-    for (uint32_t i = 0; i < 5; i++) {
+    for (u32 i = 0; i < 5; i++) {
         CHECK(memcmp(page_bufs[i], readback_bufs[i], PAGE_SIZE_BYTES) == 0);
     }
 }
 
-static void submit_n(sprawl_io *io, uint32_t count, uint8_t *page, uint32_t *total_ops, uint32_t *ops_in_flight) {
+static void submit_n(sprawl_io *io, u32 count, u8 *page, u32 *total_ops, u32 *ops_in_flight) {
     CHECK(count <= io->capacity);
     CHECK(*ops_in_flight + count <= io->capacity);
     sprawl_io_request req;
-    for (uint32_t i = 0; i < count; i++) {
+    for (u32 i = 0; i < count; i++) {
         req.op = IoOp_Write;
         req.page = page;
         req.page_num = 0;
@@ -131,13 +131,13 @@ static void submit_n(sprawl_io *io, uint32_t count, uint8_t *page, uint32_t *tot
     *ops_in_flight += count;
 }
 
-static void complete_n_ok(sprawl_io *io, uint32_t count, bool *seen, uint32_t *ops_in_flight) {
+static void complete_n_ok(sprawl_io *io, u32 count, bool *seen, u32 *ops_in_flight) {
     CHECK(*ops_in_flight >= count); 
     sprawl_io_completion completions[QUEUE_SIZE_MAX];
-    uint32_t completed = io->complete(io->ctx, completions, count);
+    u32 completed = io->complete(io->ctx, completions, count);
     CHECK(completed == count);
 
-    for (uint32_t i = 0; i < completed; i++) {
+    for (u32 i = 0; i < completed; i++) {
         CHECK(completions[i].result == SprawlResult_OK);
         seen[completions[i].tag] = true;
     }
@@ -148,13 +148,13 @@ static void complete_n_ok(sprawl_io *io, uint32_t count, bool *seen, uint32_t *o
 static void test_pfio_ring_wrap(void) {
     sprawl_io_completion cq[4];
     bool seen[256] = {0};
-    uint8_t page[PAGE_SIZE_BYTES] = {0};
+    u8 page[PAGE_SIZE_BYTES] = {0};
 
     int fd = file_create();
     posix_file_io_init(&f, fd, cq, 4);
     sprawl_io io = posix_file_io_adapter(&f);
-    uint32_t total_ops = 0;
-    uint32_t ops_in_flight = 0;
+    u32 total_ops = 0;
+    u32 ops_in_flight = 0;
 
     submit_n(&io, 3, page, &total_ops, &ops_in_flight); // hxx_
     complete_n_ok(&io, 2, seen, &ops_in_flight);        // __h_
@@ -166,25 +166,25 @@ static void test_pfio_ring_wrap(void) {
     complete_n_ok(&io, 3, seen, &ops_in_flight);        // ____
    
     CHECK(ops_in_flight == 0);
-    for (uint32_t i = 0; i < total_ops; i++) {
+    for (u32 i = 0; i < total_ops; i++) {
         CHECK(seen[i]);
     }
 }
 
-static void write_ok(int fd, uint8_t *buf, uint32_t buf_size) {
-    uint32_t bytes_written = 0;
+static void write_ok(int fd, u8 *buf, u32 buf_size) {
+    u32 bytes_written = 0;
     while (bytes_written < buf_size) {
         ssize_t result = pwrite(fd, buf + bytes_written, buf_size - bytes_written, PAGE_SIZE_BYTES + bytes_written);
         CHECK(result > 0);
-        bytes_written += (uint32_t)result;
+        bytes_written += (u32)result;
     }
 
     CHECK(bytes_written == buf_size);
 }
 
-static void test_pfio_errors(uint64_t *rng) {
+static void test_pfio_errors(u64 *rng) {
     sprawl_io_completion cq[QUEUE_SIZE_MAX];
-    uint8_t page[PAGE_SIZE_BYTES] = {0};
+    u8 page[PAGE_SIZE_BYTES] = {0};
     sprawl_io_completion completions[QUEUE_SIZE_MAX];
 
     int ro = file_ro_create();
@@ -193,7 +193,7 @@ static void test_pfio_errors(uint64_t *rng) {
     posix_file_io_init(&f, ro, cq, 4);
     sprawl_io io = posix_file_io_adapter(&f);
 
-    uint32_t total_ops = 0;
+    u32 total_ops = 0;
 
     sprawl_io_request req = {
         .op = IoOp_Read,
@@ -203,7 +203,7 @@ static void test_pfio_errors(uint64_t *rng) {
     };
 
     io.submit(io.ctx, &req);
-    uint32_t completed = io.complete(io.ctx, completions, QUEUE_SIZE_MAX);
+    u32 completed = io.complete(io.ctx, completions, QUEUE_SIZE_MAX);
     CHECK(completed == 1);
     CHECK(completions[0].result == SprawlResult_OK && completions[0].tag == total_ops - 1);
 
@@ -241,14 +241,14 @@ static void test_pfio_errors(uint64_t *rng) {
     // a partial read zeros the rest of the buffer
     int fd = file_create();
     posix_file_io_init(&f, fd, cq, 4);
-    uint8_t partial[100];
-    for (uint32_t i = 0; i < 100; i++) {
-        partial[i] = (uint8_t)rng_next(rng);
+    u8 partial[100];
+    for (u32 i = 0; i < 100; i++) {
+        partial[i] = (u8)rng_next(rng);
     }
 
     write_ok(fd, partial, 100);
 
-    uint8_t readback[PAGE_SIZE_BYTES];
+    u8 readback[PAGE_SIZE_BYTES];
     memset(readback, 0xAA, PAGE_SIZE_BYTES);
 
     req.op = IoOp_Read;
@@ -262,18 +262,18 @@ static void test_pfio_errors(uint64_t *rng) {
     CHECK(completions[0].result == SprawlResult_OK && completions[0].tag == total_ops - 1);
 
     CHECK(memcmp(readback, partial, 100) == 0);
-    for (uint32_t i = 100; i < PAGE_SIZE_BYTES; i++) {
+    for (u32 i = 100; i < PAGE_SIZE_BYTES; i++) {
         CHECK(readback[i] == 0x00);
     }
 }
 
 // insert one key into the document
-static SprawlResult insert_one(sprawl_store *s, sprawl_tree *t, uint32_t key) {
-    uint8_t k[KEY_SIZE_MAX] = {0};
-    uint8_t v[VALUE_SIZE_MAX] = {0};
+static SprawlResult insert_one(sprawl_store *s, sprawl_tree *t, u32 key) {
+    u8 k[KEY_SIZE_MAX] = {0};
+    u8 v[VALUE_SIZE_MAX] = {0};
     put_u32be(k, key);
     put_u32le(v, key * 7 + 1);
-    uint32_t n = 2u * t->height + 1;
+    u32 n = 2u * t->height + 1;
 
     SprawlResult r;
     RUN(s->c, r, cache_reserve(s->c, n + FL_RESERVE(n)));
@@ -290,7 +290,7 @@ static SprawlResult insert_one(sprawl_store *s, sprawl_tree *t, uint32_t key) {
     return SprawlResult_OK;
 }
 
-static void test_pfio_full_store(uint64_t *rng) {
+static void test_pfio_full_store(u64 *rng) {
     sprawl_io_completion cq[QUEUE_SIZE_MAX];
 
     int fd = file_create();
@@ -301,12 +301,12 @@ static void test_pfio_full_store(uint64_t *rng) {
     sprawl_cache c = {0};
     sprawl_table tables[STORE_TABLES_MAX];
     sprawl_cache_slot slots[STORE_CACHE_SLOTS_MIN];
-    uint8_t pages[STORE_CACHE_SLOTS_MIN][PAGE_SIZE_BYTES];
-    uint8_t doc_id[16] = {0};
+    u8 pages[STORE_CACHE_SLOTS_MIN][PAGE_SIZE_BYTES];
+    u8 doc_id[16] = {0};
     doc_id[0] = 0xFF;
 
-    for (uint8_t i = 0; i < STORE_TABLES_MAX; i++) {
-        tables[i].id = (uint8_t)(i + 1);
+    for (u8 i = 0; i < STORE_TABLES_MAX; i++) {
+        tables[i].id = (u8)(i + 1);
         tables[i].key_size = TABLE_KEY_SIZE;
         tables[i].value_size = TABLE_VALUE_SIZE;
     }
@@ -321,9 +321,9 @@ static void test_pfio_full_store(uint64_t *rng) {
     RUN(&c, r, store_create(&s, &c, tables, STORE_TABLES_MAX, doc_id));
     CHECK(r == SprawlResult_OK);
 
-    uint32_t keys[100];
-    for (uint32_t i = 0; i < 100; i++) {
-        uint32_t key = (uint32_t)rng_next(rng);
+    u32 keys[100];
+    for (u32 i = 0; i < 100; i++) {
+        u32 key = (u32)rng_next(rng);
         keys[i] = key;
         CHECK(insert_one(&s, &s.trees[i % STORE_TABLES_MAX], key) == SprawlResult_OK);
         if (i % 10 == 0) {
@@ -339,11 +339,11 @@ static void test_pfio_full_store(uint64_t *rng) {
     RUN(&c, r, store_open(&s, &c, tables, STORE_TABLES_MAX));
     CHECK(r == SprawlResult_OK);
     
-    for (uint32_t i = 0; i < 100; i++) {
+    for (u32 i = 0; i < 100; i++) {
         CHECK(cache_reserve(&c, TREE_HEIGHT_MAX) == SprawlResult_OK);
         bool found;
-        uint8_t k[KEY_SIZE_MAX] = {0};
-        uint8_t v[VALUE_SIZE_MAX] = {0};
+        u8 k[KEY_SIZE_MAX] = {0};
+        u8 v[VALUE_SIZE_MAX] = {0};
         put_u32be(k, keys[i]);
         RUN(&c, r, btree_get(&c, &s.trees[i % STORE_TABLES_MAX], k, v, &found));
         CHECK(r == SprawlResult_OK);
@@ -353,7 +353,7 @@ static void test_pfio_full_store(uint64_t *rng) {
     }
 }
 
-void test_pfio(uint64_t seed) {
+void test_pfio(u64 seed) {
     TIMED(test_pfio_round_trip(&seed));
     TIMED(test_pfio_ring_wrap());
     TIMED(test_pfio_errors(&seed));

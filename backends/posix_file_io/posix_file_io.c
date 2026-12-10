@@ -13,7 +13,7 @@
 
 _Static_assert(sizeof(off_t) == 8, "off_t not 64-bit");
 
-void posix_file_io_init(posix_file_io *f, int fd, sprawl_io_completion *cq, uint32_t capacity) {
+void posix_file_io_init(posix_file_io *f, int fd, sprawl_io_completion *cq, u32 capacity) {
     CHECK(fd >= 0);
     CHECK(cq != NULL);
     CHECK(capacity > 0);
@@ -43,7 +43,7 @@ static void posix_file_io_submit(void *ctx, sprawl_io_request *req) {
     switch (req->op) {
         case IoOp_Read: {
             off_t page_offset = (off_t)(PAGE_SIZE_BYTES * req->page_num);
-            uint32_t bytes_read = 0;
+            u32 bytes_read = 0;
 
             while (bytes_read < PAGE_SIZE_BYTES) {
                 ssize_t result = pread(f->fd, req->page + bytes_read, PAGE_SIZE_BYTES - bytes_read, page_offset + bytes_read);
@@ -59,13 +59,13 @@ static void posix_file_io_submit(void *ctx, sprawl_io_request *req) {
                     memset(req->page + bytes_read, 0, PAGE_SIZE_BYTES - bytes_read);
                     break;
                 } else {
-                    bytes_read += (uint32_t)result;
+                    bytes_read += (u32)result;
                 }
             }
         } break;
         case IoOp_Write: {
             off_t page_offset = (off_t)(PAGE_SIZE_BYTES * req->page_num);
-            uint32_t bytes_written = 0;
+            u32 bytes_written = 0;
 
             while (bytes_written < PAGE_SIZE_BYTES) {
                 ssize_t result = pwrite(f->fd, req->page + bytes_written, PAGE_SIZE_BYTES - bytes_written, page_offset + bytes_written);
@@ -78,7 +78,7 @@ static void posix_file_io_submit(void *ctx, sprawl_io_request *req) {
                     r = SprawlResult_IOError;
                     break;
                 } else {
-                    bytes_written += (uint32_t)result;
+                    bytes_written += (u32)result;
                 }
             }
         } break;
@@ -90,15 +90,15 @@ static void posix_file_io_submit(void *ctx, sprawl_io_request *req) {
     }
 
     sprawl_io_completion *completion = &f->cq[(f->cq_head + f->cq_count++) % f->cq_capacity];
-    completion->result = (uint8_t)r;
+    completion->result = (u8)r;
     completion->tag = req->tag;
 }
 
-static uint32_t posix_file_io_complete(void *ctx, sprawl_io_completion *out, uint32_t max) {
+static u32 posix_file_io_complete(void *ctx, sprawl_io_completion *out, u32 max) {
     posix_file_io *f = (posix_file_io *)ctx;
-    uint32_t out_size = (f->cq_count < max) ? f->cq_count : max;
-    for (uint32_t i = 0; i < out_size; i++) {
-        uint32_t idx = (f->cq_head + i) % f->cq_capacity;
+    u32 out_size = (f->cq_count < max) ? f->cq_count : max;
+    for (u32 i = 0; i < out_size; i++) {
+        u32 idx = (f->cq_head + i) % f->cq_capacity;
         memcpy(&out[i], &f->cq[idx], sizeof(sprawl_io_completion));
     }
 

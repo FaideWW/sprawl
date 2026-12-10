@@ -6,14 +6,14 @@
 #include "result.h"
 #include "tests.h"
 
-static void page_make_valid(uint8_t *page, const sprawl_page_header *header) {
+static void page_make_valid(u8 *page, const sprawl_page_header *header) {
     memset(page, 0, PAGE_SIZE_BYTES);
     page_header_write(page, header);
     page_checksum_write(page);
 }
 
 static void test_page_validate(void) {
-    static uint8_t page[PAGE_SIZE_BYTES];
+    static u8 page[PAGE_SIZE_BYTES];
     sprawl_page_header header = {
         .kind = PageKind_Leaf,
         .table = 1,
@@ -47,8 +47,8 @@ static void test_page_validate(void) {
     CHECK(page_header_verify(page, 42, PageKind_Leaf, 1, 6) == SprawlResult_Corrupt);
 
     // checksum invalid 
-    const uint32_t flips[] = { 4, 100, PAGE_SIZE_BYTES - 1 };
-    for (uint32_t i = 0; i < 3; i++) {
+    const u32 flips[] = { 4, 100, PAGE_SIZE_BYTES - 1 };
+    for (u32 i = 0; i < 3; i++) {
         page_make_valid(page, &header);
         page[flips[i]] ^= 0x01;
         CHECK(page_checksum_verify(page) == SprawlResult_Corrupt);
@@ -59,7 +59,7 @@ static void test_page_validate(void) {
     page_make_valid(page, &header);
     page[7] = 0x01;
     CHECK(page_header_verify(page, 42, PageKind_Leaf, 1, 7) == SprawlResult_Corrupt);
-    for (uint32_t i = 10; i < 16; i++) {
+    for (u32 i = 10; i < 16; i++) {
         page_make_valid(page, &header);
         page[i] = 0x01;
         CHECK(page_header_verify(page, 42, PageKind_Leaf, 1, 7) == SprawlResult_Corrupt);

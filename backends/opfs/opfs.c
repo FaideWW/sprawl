@@ -4,11 +4,12 @@
 #include <string.h>
 #include "bytes.h"
 #include "io.h"
+#include "opfs.h"
 #include "profile.h"
 #include "result.h"
-#include "opfs.h"
+#include "sprawl_types.h"
 
-EM_JS(int32_t, opfs_js_read, (uint8_t *buf, uint32_t bytes_to_read, double file_offset_bytes), {
+EM_JS(i32, opfs_js_read, (u8 *buf, u32 bytes_to_read, double file_offset_bytes), {
     try {
         const read_buf = new Uint8Array(HEAPU8.buffer, buf, bytes_to_read);
         const result = Module.opfsHandle.read(read_buf, { at: file_offset_bytes }); 
@@ -21,7 +22,7 @@ EM_JS(int32_t, opfs_js_read, (uint8_t *buf, uint32_t bytes_to_read, double file_
     }
 })
 
-EM_JS(int32_t, opfs_js_write, (uint8_t *buf, uint32_t bytes_to_write, double file_offset_bytes), {
+EM_JS(i32, opfs_js_write, (u8 *buf, u32 bytes_to_write, double file_offset_bytes), {
     try { 
         const write_buf = new Uint8Array(HEAPU8.buffer, buf, bytes_to_write);
         return Module.opfsHandle.write(write_buf, { at: file_offset_bytes }); 
@@ -32,7 +33,7 @@ EM_JS(int32_t, opfs_js_write, (uint8_t *buf, uint32_t bytes_to_write, double fil
     }
 })
 
-EM_JS(int32_t, opfs_js_flush, (void), {
+EM_JS(i32, opfs_js_flush, (void), {
     try { 
         Module.opfsHandle.flush(); return 0; 
     } catch (e) { 
@@ -41,7 +42,7 @@ EM_JS(int32_t, opfs_js_flush, (void), {
     }
 })
 
-void opfs_init(opfs_io *f, sprawl_io_completion *cq, uint32_t capacity) {
+void opfs_init(opfs_io *f, sprawl_io_completion *cq, u32 capacity) {
     CHECK(cq != NULL);
     CHECK(capacity > 0);
     f->cq = cq;
@@ -57,11 +58,11 @@ static void opfs_io_submit(void *ctx, sprawl_io_request *req) {
     SprawlResult r = SprawlResult_OK;
     switch (req->op) {
         case IoOp_Read: {
-            uint64_t page_offset = (PAGE_SIZE_BYTES * req->page_num);
-            uint32_t bytes_read = 0;
+            u64 page_offset = (PAGE_SIZE_BYTES * req->page_num);
+            u32 bytes_read = 0;
 
             while (bytes_read < PAGE_SIZE_BYTES) {
-                int32_t result = opfs_js_read(req->page + bytes_read, PAGE_SIZE_BYTES - bytes_read, (double)(page_offset + bytes_read));
+                i32 result = opfs_js_read(req->page + bytes_read, PAGE_SIZE_BYTES - bytes_read, (double)(page_offset + bytes_read));
                 if (result == -1) {
                     // OPFS read doesn't report specific errors, so just provide a generic
                     r = SprawlResult_IOError;
@@ -72,16 +73,16 @@ static void opfs_io_submit(void *ctx, sprawl_io_request *req) {
                     memset(req->page + bytes_read, 0, PAGE_SIZE_BYTES - bytes_read);
                     break;
                 } else {
-                    bytes_read += (uint32_t)result;
+                    bytes_read += (u32)result;
                 }
             }
         } break;
         case IoOp_Write: {
-            uint64_t page_offset = (PAGE_SIZE_BYTES * req->page_num);
-            uint32_t bytes_written = 0;
+            u64 page_offset = (PAGE_SIZE_BYTES * req->page_num);
+            u32 bytes_written = 0;
 
             while (bytes_written < PAGE_SIZE_BYTES) {
-                int32_t result = opfs_js_write(req->page + bytes_written, PAGE_SIZE_BYTES - bytes_written, (double)(page_offset + bytes_written));
+                i32 result = opfs_js_write(req->page + bytes_written, PAGE_SIZE_BYTES - bytes_written, (double)(page_offset + bytes_written));
                 if (result == -2) {
                     // -2 -> QuotaExceededError
                     r = SprawlResult_NoSpace;
@@ -91,7 +92,7 @@ static void opfs_io_submit(void *ctx, sprawl_io_request *req) {
                     r = SprawlResult_IOError;
                     break;
                 } else {
-                    bytes_written += (uint32_t)result;
+                    bytes_written += (u32)result;
                 }
             }
         } break;
@@ -103,15 +104,15 @@ static void opfs_io_submit(void *ctx, sprawl_io_request *req) {
     }
 
     sprawl_io_completion *completion = &f->cq[(f->cq_head + f->cq_count++) % f->cq_capacity];
-    completion->result = (uint8_t)r;
+    completion->result = (u8)r;
     completion->tag = req->tag;
 }
 
-static uint32_t opfs_io_complete(void *ctx, sprawl_io_completion *out, uint32_t max) {
+static u32 opfs_io_complete(void *ctx, sprawl_io_completion *out, u32 max) {
     opfs_io *f = (opfs_io *)ctx;
-    uint32_t out_size = (f->cq_count < max) ? f->cq_count : max;
-    for (uint32_t i = 0; i < out_size; i++) {
-        uint32_t idx = (f->cq_head + i) % f->cq_capacity;
+    u32 out_size = (f->cq_count < max) ? f->cq_count : max;
+    for (u32 i = 0; i < out_size; i++) {
+        u32 idx = (f->cq_head + i) % f->cq_capacity;
         memcpy(&out[i], &f->cq[idx], sizeof(sprawl_io_completion));
     }
 

@@ -16,7 +16,7 @@
 #define SB_TABLE_COUNT(n)    (*((n) + SB_OFFSET_TABLECOUNT))
 #define SB_PAGE_COUNT(n)     get_u64le((n) + SB_OFFSET_PAGECOUNT)
 
-static SprawlResult superblock_decode(const uint8_t *page, uint64_t page_num, sprawl_superblock *out) {
+static SprawlResult superblock_decode(const u8 *page, u64 page_num, sprawl_superblock *out) {
     SprawlResult r = page_checksum_verify(page);
     if (r == SprawlResult_OK) r = page_header_verify(page, page_num, PageKind_Superblock, 0, UINT64_MAX);
     if (r != SprawlResult_OK) return r;
@@ -27,11 +27,11 @@ static SprawlResult superblock_decode(const uint8_t *page, uint64_t page_num, sp
     if (SB_SEQ_NUM(page) % 2 != page_num) return SprawlResult_Corrupt;
 
     // reserved bytes must be 0
-    for (uint32_t i = SB_OFFSET_VERSION + 2; i < SB_OFFSET_DOCID; i++) {
+    for (u32 i = SB_OFFSET_VERSION + 2; i < SB_OFFSET_DOCID; i++) {
         if (*(page + i) != 0) return SprawlResult_Corrupt;
     }
 
-    for (uint32_t i = SB_OFFSET_TABLECOUNT + 1; i < SB_OFFSET_TABLES; i++) {
+    for (u32 i = SB_OFFSET_TABLECOUNT + 1; i < SB_OFFSET_TABLES; i++) {
         if (*(page + i) != 0) return SprawlResult_Corrupt;
     }
 
@@ -41,8 +41,8 @@ static SprawlResult superblock_decode(const uint8_t *page, uint64_t page_num, sp
     out->freelist_head.page = get_u64le(page + SB_OFFSET_FLHEAD);
     out->freelist_head.remaining = get_u32le(page + SB_OFFSET_FLHEAD + 8);
     out->table_count = *(page + SB_OFFSET_TABLECOUNT);
-    for (uint32_t i = 0; i < out->table_count; i++) {
-        const uint8_t *t_in = page + SB_OFFSET_TABLES + (i * SB_TABLE_SIZE);
+    for (u32 i = 0; i < out->table_count; i++) {
+        const u8 *t_in = page + SB_OFFSET_TABLES + (i * SB_TABLE_SIZE);
         superblock_table_desc *t_out = &out->tables[i];
         t_out->root = get_u64le(t_in);
         t_out->id = *(t_in + 8);
@@ -54,7 +54,7 @@ static SprawlResult superblock_decode(const uint8_t *page, uint64_t page_num, sp
         if ((t_out->root == 0) != (t_out->height == 0)) return SprawlResult_Corrupt;
         if (t_out->height > 0 && (2 > t_out->root || t_out->root >= out->page_count)) return SprawlResult_Corrupt;
 
-        for (uint32_t j = 14; j < SB_TABLE_SIZE; j++) {
+        for (u32 j = 14; j < SB_TABLE_SIZE; j++) {
             if (*(t_in + j) != 0) return SprawlResult_Corrupt;
         }
     }
@@ -65,7 +65,7 @@ static SprawlResult superblock_decode(const uint8_t *page, uint64_t page_num, sp
     return SprawlResult_OK;
 }
 
-static void superblock_encode(const sprawl_superblock *in, uint8_t *page_out) {
+static void superblock_encode(const sprawl_superblock *in, u8 *page_out) {
     memset(page_out, 0, PAGE_SIZE_BYTES);
     sprawl_page_header h = {
         .kind = PageKind_Superblock,
@@ -83,9 +83,9 @@ static void superblock_encode(const sprawl_superblock *in, uint8_t *page_out) {
     put_u32le(page_out + SB_OFFSET_FLHEAD + 8, in->freelist_head.remaining);
     *(page_out + SB_OFFSET_TABLECOUNT) = in->table_count;
 
-    for (uint32_t i = 0; i < in->table_count; i++) {
+    for (u32 i = 0; i < in->table_count; i++) {
         const superblock_table_desc *t_in = &in->tables[i];
-        uint8_t *t_out = page_out + SB_OFFSET_TABLES + (i * SB_TABLE_SIZE);
+        u8 *t_out = page_out + SB_OFFSET_TABLES + (i * SB_TABLE_SIZE);
         put_u64le(t_out, t_in->root);
         *(t_out + 8) = t_in->id;
         *(t_out + 9) = t_in->height;
@@ -96,15 +96,15 @@ static void superblock_encode(const sprawl_superblock *in, uint8_t *page_out) {
     page_checksum_write(page_out);
 }
 
-SprawlResult store_create(sprawl_store *s, sprawl_cache *c, const sprawl_table *tables, uint8_t table_count, 
-                          const uint8_t doc_id[16]) {
+SprawlResult store_create(sprawl_store *s, sprawl_cache *c, const sprawl_table *tables, u8 table_count, 
+                          const u8 doc_id[16]) {
     CHECK(table_count <= STORE_TABLES_MAX);
     if (s->state == StoreState_Empty) {
         s->c = c;
         memcpy(s->doc_id, doc_id, 16);
 
         s->table_count = table_count;
-        for (uint32_t i = 0; i < table_count; i++) {
+        for (u32 i = 0; i < table_count; i++) {
             sprawl_tree *t = &s->trees[i];
             t->table = &tables[i];
 
@@ -122,7 +122,7 @@ SprawlResult store_create(sprawl_store *s, sprawl_cache *c, const sprawl_table *
     return store_persist(s);
 }
 
-SprawlResult store_open(sprawl_store *s, sprawl_cache *c, const sprawl_table *tables, uint8_t table_count) {
+SprawlResult store_open(sprawl_store *s, sprawl_cache *c, const sprawl_table *tables, u8 table_count) {
     CHECK(s->state == StoreState_Empty || 
           (s->state >= StoreState_OpenPage0 && s->state <= StoreState_OpenFlush));
     CHECK(table_count <= STORE_TABLES_MAX);
@@ -156,7 +156,7 @@ SprawlResult store_open(sprawl_store *s, sprawl_cache *c, const sprawl_table *ta
 
         if (s->committed.table_count != table_count) return SprawlResult_Corrupt;
 
-        for (uint32_t i = 0; i < table_count; i++) {
+        for (u32 i = 0; i < table_count; i++) {
             superblock_table_desc t = s->committed.tables[i];
             if (t.id != tables[i].id) return SprawlResult_Corrupt;
             if (t.key_size != tables[i].key_size) return SprawlResult_Corrupt;
@@ -202,7 +202,7 @@ static void superblock_fill(sprawl_store *s, sprawl_superblock *sb) {
     sb->freelist_head = freelist_head(&s->f);
     sb->table_count = s->table_count;
     memcpy(sb->doc_id, s->doc_id, 16);
-    for (uint32_t i = 0; i < s->table_count; i++) {
+    for (u32 i = 0; i < s->table_count; i++) {
         sb->tables[i] = (superblock_table_desc){
             .root = s->trees[i].root,
             .height = s->trees[i].height,
@@ -278,7 +278,7 @@ void txn_begin(sprawl_store *s) {
     fl_cursor flc = freelist_head(&s->f);
     CHECK(flc.page == s->committed.freelist_head.page && flc.remaining == s->committed.freelist_head.remaining);
     
-    for (uint32_t i = 0; i < s->table_count; i++) {
+    for (u32 i = 0; i < s->table_count; i++) {
         CHECK(s->trees[i].root == s->committed.tables[i].root);
         CHECK(s->trees[i].height == s->committed.tables[i].height);
     }
@@ -297,7 +297,7 @@ SprawlResult txn_abort(sprawl_store *s) {
 
     cache_drop_all(s->c);
 
-    for (uint32_t i = 0; i < s->committed.table_count; i++) {
+    for (u32 i = 0; i < s->committed.table_count; i++) {
         superblock_table_desc t = s->committed.tables[i];
         s->trees[i].root = t.root;
         s->trees[i].height = t.height;

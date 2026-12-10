@@ -15,29 +15,29 @@ static void tree_check(const sprawl_tree *t) {
     CHECK((t->height == 0) == (t->root == 0));
 }
 
-static uint32_t node_value_size(const sprawl_table *t, uint8_t level) {
+static u32 node_value_size(const sprawl_table *t, u8 level) {
     return (level == 0) ? t->value_size : 8;
 }
 
-static uint32_t node_cap(const sprawl_table *t, uint8_t level) {
+static u32 node_cap(const sprawl_table *t, u8 level) {
     return (PAGE_SIZE_BYTES - PAGE_HEADER_SIZE_BYTES) / (t->key_size + node_value_size(t, level));
 }
-static uint8_t *node_key(uint8_t *page, const sprawl_table *t, uint32_t i) {
+static u8 *node_key(u8 *page, const sprawl_table *t, u32 i) {
     return page + PAGE_HEADER_SIZE_BYTES + (i * t->key_size);
 }
 
-static uint8_t *node_value(uint8_t *page, const sprawl_table *t, uint8_t level, uint32_t i) {
+static u8 *node_value(u8 *page, const sprawl_table *t, u8 level, u32 i) {
     return page + PAGE_HEADER_SIZE_BYTES + (node_cap(t, level) * t->key_size) + (i * node_value_size(t, level));
 }
 
-static SprawlResult node_validate(const uint8_t *page, const sprawl_table *t, uint8_t level, uint32_t capacity) {
-    uint8_t page_level = PAGE_LEVEL(page);
-    uint16_t page_count = PAGE_COUNT(page);
+static SprawlResult node_validate(const u8 *page, const sprawl_table *t, u8 level, u32 capacity) {
+    u8 page_level = PAGE_LEVEL(page);
+    u16 page_count = PAGE_COUNT(page);
 
     if (page_level != level) return SprawlResult_Corrupt;
     if (page_count < 1 || page_count > capacity) return SprawlResult_Corrupt;
-    const uint8_t *keys = page + PAGE_HEADER_SIZE_BYTES;
-    for (uint32_t i = (level == 0 ? 1 : 2); i < page_count; i++) {
+    const u8 *keys = page + PAGE_HEADER_SIZE_BYTES;
+    for (u32 i = (level == 0 ? 1 : 2); i < page_count; i++) {
         // keys must be sorted
         if (memcmp(keys + (t->key_size * (i - 1)), keys + (t->key_size * i), t->key_size) >= 0) return SprawlResult_Corrupt;
     }
@@ -45,13 +45,13 @@ static SprawlResult node_validate(const uint8_t *page, const sprawl_table *t, ui
     return SprawlResult_OK;
 }
 
-static bool leaf_find(uint8_t *page, const sprawl_table *t, const uint8_t *key, uint32_t *idx_out) {
-    uint16_t count = PAGE_COUNT(page);
-    const uint8_t *base = node_key(page, t, 0);
-    uint32_t lo = 0;
-    uint32_t hi = count;
+static bool leaf_find(u8 *page, const sprawl_table *t, const u8 *key, u32 *idx_out) {
+    u16 count = PAGE_COUNT(page);
+    const u8 *base = node_key(page, t, 0);
+    u32 lo = 0;
+    u32 hi = count;
     while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
+        u32 mid = lo + (hi - lo) / 2;
         int cmp = memcmp(base + (mid * t->key_size), key, t->key_size);
         if (cmp < 0) {
             lo = mid + 1;
@@ -67,13 +67,13 @@ static bool leaf_find(uint8_t *page, const sprawl_table *t, const uint8_t *key, 
     return false;
 }
 
-static uint32_t branch_find(uint8_t *page, const sprawl_table *t, const uint8_t *key) {
-    uint16_t count = PAGE_COUNT(page);
-    const uint8_t *base = node_key(page, t, 0);
-    uint32_t lo = 0;
-    uint32_t hi = count;
+static u32 branch_find(u8 *page, const sprawl_table *t, const u8 *key) {
+    u16 count = PAGE_COUNT(page);
+    const u8 *base = node_key(page, t, 0);
+    u32 lo = 0;
+    u32 hi = count;
     while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
+        u32 mid = lo + (hi - lo) / 2;
         int cmp = memcmp(base + (mid * t->key_size), key, t->key_size);
         if (cmp <= 0) {
             lo = mid + 1;
@@ -85,8 +85,8 @@ static uint32_t branch_find(uint8_t *page, const sprawl_table *t, const uint8_t 
     return lo == 0 ? 0 : (lo - 1);
 }
 
-static SprawlResult node_pin(sprawl_cache *c, const sprawl_tree *t, uint64_t page_num, uint8_t level, 
-                     uint8_t **page) {
+static SprawlResult node_pin(sprawl_cache *c, const sprawl_tree *t, u64 page_num, u8 level, 
+                     u8 **page) {
     SprawlResult r = cache_pin(c, page_num, 
                                         level > 0 ? PageKind_Branch : PageKind_Leaf, 
                                         t->table->id, page);
@@ -94,13 +94,13 @@ static SprawlResult node_pin(sprawl_cache *c, const sprawl_tree *t, uint64_t pag
     return r;
 }
 
-static SprawlResult walk_and_pin(sprawl_cache *c, const sprawl_tree *t, const uint8_t *key, 
-                                 uint8_t *path[TREE_HEIGHT_MAX], uint32_t child_idx[TREE_HEIGHT_MAX]) {
+static SprawlResult walk_and_pin(sprawl_cache *c, const sprawl_tree *t, const u8 *key, 
+                                 u8 *path[TREE_HEIGHT_MAX], u32 child_idx[TREE_HEIGHT_MAX]) {
     CHECK(t->height > 0);
-    uint64_t page_num = t->root;
-    uint8_t *page = NULL;
-    for (uint8_t i = 0; i < t->height; i++) {
-        uint8_t level = (uint8_t)(t->height - 1 - i);
+    u64 page_num = t->root;
+    u8 *page = NULL;
+    for (u8 i = 0; i < t->height; i++) {
+        u8 level = (u8)(t->height - 1 - i);
         SprawlResult pin_result = node_pin(c, t, page_num, level, &page);
         if (pin_result != SprawlResult_OK) return pin_result;
         
@@ -114,13 +114,13 @@ static SprawlResult walk_and_pin(sprawl_cache *c, const sprawl_tree *t, const ui
     return SprawlResult_OK;
 }
 
-static uint8_t *walk_pinned(sprawl_cache *c, const sprawl_tree *t, const uint8_t *key,
-                            uint8_t *path[TREE_HEIGHT_MAX], uint32_t child_idx[TREE_HEIGHT_MAX]) {
+static u8 *walk_pinned(sprawl_cache *c, const sprawl_tree *t, const u8 *key,
+                            u8 *path[TREE_HEIGHT_MAX], u32 child_idx[TREE_HEIGHT_MAX]) {
     CHECK(t->height > 0);
-    uint64_t page_num = t->root;
-    uint8_t *page = NULL;
-    for (uint8_t i = 0; i < t->height - 1; i++) {
-        uint8_t level = (uint8_t)(t->height - 1 - i);
+    u64 page_num = t->root;
+    u8 *page = NULL;
+    for (u8 i = 0; i < t->height - 1; i++) {
+        u8 level = (u8)(t->height - 1 - i);
         page = cache_pinned(c, page_num);
         path[level] = page;
 
@@ -132,20 +132,20 @@ static uint8_t *walk_pinned(sprawl_cache *c, const sprawl_tree *t, const uint8_t
     return page;
 }
 
-SprawlResult btree_get(sprawl_cache *c, const sprawl_tree *t, const uint8_t *key, 
-                       uint8_t *value_out, bool *found) {
+SprawlResult btree_get(sprawl_cache *c, const sprawl_tree *t, const u8 *key, 
+                       u8 *value_out, bool *found) {
     tree_check(t);
     if (t->height == 0) {
         *found = false;
         return SprawlResult_OK;
     }
-    uint8_t *path[TREE_HEIGHT_MAX];
-    uint32_t child_idx[TREE_HEIGHT_MAX];
+    u8 *path[TREE_HEIGHT_MAX];
+    u32 child_idx[TREE_HEIGHT_MAX];
 
     SprawlResult walkdown_result = walk_and_pin(c, t, key, path, child_idx);
     if (walkdown_result != SprawlResult_OK) return walkdown_result;
 
-    uint32_t idx;
+    u32 idx;
     *found = leaf_find(path[0], t->table, key, &idx);
     if (*found) {
         memcpy(value_out, node_value(path[0], t->table, 0, idx), t->table->value_size);
@@ -153,22 +153,22 @@ SprawlResult btree_get(sprawl_cache *c, const sprawl_tree *t, const uint8_t *key
     return SprawlResult_OK;
 }
 
-SprawlResult btree_seek(sprawl_cache *c, const sprawl_tree *t, const uint8_t *key,
-                        uint8_t *key_out, uint8_t *value_out, bool *found) {
+SprawlResult btree_seek(sprawl_cache *c, const sprawl_tree *t, const u8 *key,
+                        u8 *key_out, u8 *value_out, bool *found) {
     tree_check(t);
     if (t->height == 0) {
         *found = false;
         return SprawlResult_OK;
     }
 
-    uint8_t *path[TREE_HEIGHT_MAX];
-    uint32_t child_idx[TREE_HEIGHT_MAX];
+    u8 *path[TREE_HEIGHT_MAX];
+    u32 child_idx[TREE_HEIGHT_MAX];
     SprawlResult walkdown_result = walk_and_pin(c, t, key, path, child_idx);
     if (walkdown_result != SprawlResult_OK) return walkdown_result;
 
-    uint8_t *leaf = path[0];
-    uint16_t count = PAGE_COUNT(leaf);
-    uint32_t leaf_idx;
+    u8 *leaf = path[0];
+    u16 count = PAGE_COUNT(leaf);
+    u32 leaf_idx;
     leaf_find(leaf, t->table, key, &leaf_idx);
 
     if (leaf_idx < count) {
@@ -178,7 +178,7 @@ SprawlResult btree_seek(sprawl_cache *c, const sprawl_tree *t, const uint8_t *ke
         return SprawlResult_OK;
     }
 
-    uint8_t stop = 1;
+    u8 stop = 1;
     while (stop < t->height && child_idx[stop] + 1 >= PAGE_COUNT(path[stop])) {
         stop++;
     }
@@ -188,10 +188,10 @@ SprawlResult btree_seek(sprawl_cache *c, const sprawl_tree *t, const uint8_t *ke
         return SprawlResult_OK;
     }
 
-    uint8_t *page;
-    uint64_t page_num = get_u64le(node_value(path[stop], t->table, stop, child_idx[stop] + 1));
-    for (uint32_t i = 0; i < stop; i++) {
-        uint8_t level = (uint8_t)(stop - 1 - i);
+    u8 *page;
+    u64 page_num = get_u64le(node_value(path[stop], t->table, stop, child_idx[stop] + 1));
+    for (u32 i = 0; i < stop; i++) {
+        u8 level = (u8)(stop - 1 - i);
         SprawlResult r = node_pin(c, t, page_num, level, &page);
         if (r != SprawlResult_OK) return r;
 
@@ -205,27 +205,27 @@ SprawlResult btree_seek(sprawl_cache *c, const sprawl_tree *t, const uint8_t *ke
     return SprawlResult_OK;
 }
 
-SprawlResult btree_insert_prepare(sprawl_cache *c, const sprawl_tree *t, const uint8_t *key) {
+SprawlResult btree_insert_prepare(sprawl_cache *c, const sprawl_tree *t, const u8 *key) {
     tree_check(t);
     if (t->height == 0) return SprawlResult_OK;
-    uint8_t *path[TREE_HEIGHT_MAX];
-    uint32_t child_idx[TREE_HEIGHT_MAX];
+    u8 *path[TREE_HEIGHT_MAX];
+    u32 child_idx[TREE_HEIGHT_MAX];
     SprawlResult r = walk_and_pin(c, t, key, path, child_idx);
     if (r != SprawlResult_OK || t->height < TREE_HEIGHT_MAX) return r;
 
     // check if an insert will root split and increase the tree's height 
-    uint32_t idx;
+    u32 idx;
     if (leaf_find(path[0], t->table, key, &idx)) return SprawlResult_OK;
-    for (uint8_t level = 0; level < t->height; level++) {
+    for (u8 level = 0; level < t->height; level++) {
         if (PAGE_COUNT(path[level]) < node_cap(t->table, level)) return SprawlResult_OK;
     }
 
     return SprawlResult_TableFull;
 }
 
-static uint64_t page_make_changeable(sprawl_cache *c, sprawl_alloc *a, uint8_t *page) {
-    uint64_t gen = PAGE_GENERATION(page);
-    uint64_t page_num = PAGE_PAGENUM(page);
+static u64 page_make_changeable(sprawl_cache *c, sprawl_alloc *a, u8 *page) {
+    u64 gen = PAGE_GENERATION(page);
+    u64 page_num = PAGE_PAGENUM(page);
     CHECK(gen <= c->generation);
 
     if (gen == c->generation) {
@@ -234,32 +234,32 @@ static uint64_t page_make_changeable(sprawl_cache *c, sprawl_alloc *a, uint8_t *
         return page_num;
     } else {
         // page is durable; cow
-        uint64_t page_num_new = a->alloc_page(a->ctx);
+        u64 page_num_new = a->alloc_page(a->ctx);
         a->free_page(a->ctx, page_num);
         cache_cow(c, page, page_num_new);
         return page_num_new;
     }
 }
 
-static void page_insert(sprawl_tree *t, uint8_t *page, uint32_t idx, const uint8_t *key, 
-                        const uint8_t *value) {
-    uint8_t level = PAGE_LEVEL(page);
-    uint32_t capacity = node_cap(t->table, level);
-    uint16_t count = PAGE_COUNT(page);
+static void page_insert(sprawl_tree *t, u8 *page, u32 idx, const u8 *key, 
+                        const u8 *value) {
+    u8 level = PAGE_LEVEL(page);
+    u32 capacity = node_cap(t->table, level);
+    u16 count = PAGE_COUNT(page);
     CHECK(idx <= count);
     CHECK(count < capacity);
-    uint8_t *key_next = node_key(page, t->table, idx);
+    u8 *key_next = node_key(page, t->table, idx);
     memmove(key_next + (t->table->key_size), key_next, (count - idx) * t->table->key_size);
     memcpy(key_next, key, t->table->key_size);
-    uint8_t *value_next = node_value(page, t->table, level, idx);
-    uint32_t value_size = node_value_size(t->table, level);
+    u8 *value_next = node_value(page, t->table, level, idx);
+    u32 value_size = node_value_size(t->table, level);
     memmove(value_next + value_size, value_next, (count - idx) * value_size);
     memcpy(value_next, value, value_size);
     put_u16le(page + 8, count + 1);
 }
 
-static uint64_t node_new(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, uint8_t level, uint8_t **page_out) {
-    uint64_t new_page_num = a->alloc_page(a->ctx);
+static u64 node_new(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, u8 level, u8 **page_out) {
+    u64 new_page_num = a->alloc_page(a->ctx);
     *page_out = cache_pin_new(c, new_page_num);
     sprawl_page_header h = {
         .kind = (level == 0) ? PageKind_Leaf : PageKind_Branch,
@@ -273,37 +273,37 @@ static uint64_t node_new(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, uint8
     return new_page_num;
 }
 
-static void page_remove(sprawl_tree *t, uint8_t *page, uint32_t idx) {
-    uint8_t level = PAGE_LEVEL(page);
-    uint16_t count = PAGE_COUNT(page);
+static void page_remove(sprawl_tree *t, u8 *page, u32 idx) {
+    u8 level = PAGE_LEVEL(page);
+    u16 count = PAGE_COUNT(page);
     CHECK(idx < count);
     CHECK(count > 1);
-    uint8_t *key_remove = node_key(page, t->table, idx);
+    u8 *key_remove = node_key(page, t->table, idx);
     memmove(key_remove, key_remove + (t->table->key_size), (count - idx - 1) * t->table->key_size);
-    uint8_t *value_remove = node_value(page, t->table, level, idx);
-    uint32_t value_size = node_value_size(t->table, level);
+    u8 *value_remove = node_value(page, t->table, level, idx);
+    u32 value_size = node_value_size(t->table, level);
     memmove(value_remove, value_remove + value_size, (count - idx - 1) * value_size);
     put_u16le(page + 8, count - 1);
 }
 
-static uint64_t page_split(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, 
-                           uint8_t *left_page, uint32_t idx, const uint8_t *key, 
-                           const uint8_t *value, uint8_t (*separator)[KEY_SIZE_MAX]) {
+static u64 page_split(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, 
+                           u8 *left_page, u32 idx, const u8 *key, 
+                           const u8 *value, u8 (*separator)[KEY_SIZE_MAX]) {
     sprawl_page_header left_header;
     page_header_read(left_page, &left_header);
 
-    uint16_t left_count = left_header.count / 2;
-    uint16_t right_count = left_header.count - left_count;
+    u16 left_count = left_header.count / 2;
+    u16 right_count = left_header.count - left_count;
 
     left_header.count = left_count;
     page_header_write(left_page, &left_header);
 
-    uint8_t *right_page;
-    uint64_t right_page_num = node_new(c, a, t, left_header.level, &right_page);
+    u8 *right_page;
+    u64 right_page_num = node_new(c, a, t, left_header.level, &right_page);
 
     // copy right keys+values into right page 
-    uint8_t *key_split = node_key(left_page, t->table, left_count);
-    uint8_t *value_split = node_value(left_page, t->table, left_header.level, left_count);
+    u8 *key_split = node_key(left_page, t->table, left_count);
+    u8 *value_split = node_value(left_page, t->table, left_header.level, left_count);
 
     memcpy(node_key(right_page, t->table, 0), key_split, right_count * t->table->key_size);
     memcpy(node_value(right_page, t->table, left_header.level, 0), value_split, right_count * node_value_size(t->table, left_header.level));
@@ -319,7 +319,7 @@ static uint64_t page_split(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t,
     return right_page_num;
 }
 
-static void page_free(sprawl_cache *c, sprawl_alloc *a, uint8_t *page) {
+static void page_free(sprawl_cache *c, sprawl_alloc *a, u8 *page) {
     a->free_page(a->ctx, PAGE_PAGENUM(page));
     cache_drop(c, page);
 }
@@ -333,11 +333,11 @@ static void page_free(sprawl_cache *c, sprawl_alloc *a, uint8_t *page) {
 // child non-root branches becomes the new root.
 static void collapse_root(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t) {
     if (t->height == 0) return;
-    uint64_t page_num = t->root;
-    uint8_t *page = cache_pinned(c, t->root);
+    u64 page_num = t->root;
+    u8 *page = cache_pinned(c, t->root);
 
     while (t->height > 1 && PAGE_COUNT(page) == 1) {
-        uint64_t child_page_num = get_u64le(node_value(page, t->table, PAGE_LEVEL(page), 0));
+        u64 child_page_num = get_u64le(node_value(page, t->table, PAGE_LEVEL(page), 0));
         page_free(c, a, page);
         page = cache_pinned(c, child_page_num);
         page_num = child_page_num;
@@ -347,32 +347,32 @@ static void collapse_root(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t) {
     t->root = page_num;
 }
 
-void btree_insert_apply(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, const uint8_t *key, 
-                        const uint8_t *value) {
+void btree_insert_apply(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, const u8 *key, 
+                        const u8 *value) {
     tree_check(t);
     collapse_root(c, a, t);
     if (t->height == 0) {
-        uint8_t *new_page;
-        uint64_t new_page_num = node_new(c, a, t, 0, &new_page);
+        u8 *new_page;
+        u64 new_page_num = node_new(c, a, t, 0, &new_page);
         page_insert(t, new_page, 0, key, value);
         t->height = 1;
         t->root = new_page_num;
         return;
     }
 
-    uint32_t idx = 0;
-    uint8_t *path[TREE_HEIGHT_MAX];
-    uint32_t child_idx[TREE_HEIGHT_MAX]; 
+    u32 idx = 0;
+    u8 *path[TREE_HEIGHT_MAX];
+    u32 child_idx[TREE_HEIGHT_MAX]; 
 
-    uint8_t *page = walk_pinned(c, t, key, path, child_idx);
+    u8 *page = walk_pinned(c, t, key, path, child_idx);
     bool found = leaf_find(page, t->table, key, &idx);
 
     bool split = false;
-    uint8_t separator[KEY_SIZE_MAX];
-    uint64_t right_page_num;
+    u8 separator[KEY_SIZE_MAX];
+    u64 right_page_num;
 
-    uint64_t old_page_num = PAGE_PAGENUM(page);
-    uint64_t new_page_num = page_make_changeable(c, a, page);
+    u64 old_page_num = PAGE_PAGENUM(page);
+    u64 new_page_num = page_make_changeable(c, a, page);
 
     if (found) {
         // change existing value
@@ -386,23 +386,23 @@ void btree_insert_apply(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, const 
         right_page_num = page_split(c, a, t, page, idx, key, value, &separator);
     }
 
-    for (uint8_t level = 1; level < t->height; level++) {
+    for (u8 level = 1; level < t->height; level++) {
         if (new_page_num == old_page_num && !split) return;
-        uint8_t *parent = path[level];
+        u8 *parent = path[level];
         old_page_num = PAGE_PAGENUM(parent);
-        uint64_t new_parent_num = page_make_changeable(c, a, parent);
+        u64 new_parent_num = page_make_changeable(c, a, parent);
 
-        uint8_t *child_value = node_value(parent, t->table, PAGE_LEVEL(parent), child_idx[level]);
+        u8 *child_value = node_value(parent, t->table, PAGE_LEVEL(parent), child_idx[level]);
         put_u64le(child_value, new_page_num);
 
         if (split) {
-            uint8_t v[8];
+            u8 v[8];
             put_u64le(v, right_page_num);
             if (PAGE_COUNT(parent) < node_cap(t->table, level)) {
                 page_insert(t, parent, child_idx[level]+1, separator, v);
                 split = false;
             } else {
-                uint8_t parent_separator[KEY_SIZE_MAX];
+                u8 parent_separator[KEY_SIZE_MAX];
                 right_page_num = page_split(c, a, t, parent, child_idx[level]+1, separator, v, &parent_separator);
                 memcpy(separator, parent_separator, KEY_SIZE_MAX);
             }
@@ -415,8 +415,8 @@ void btree_insert_apply(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, const 
 
     if (split) {
         CHECK(t->height < TREE_HEIGHT_MAX);
-        uint8_t *new_root;
-        uint64_t new_root_num = node_new(c, a, t, t->height, &new_root);
+        u8 *new_root;
+        u64 new_root_num = node_new(c, a, t, t->height, &new_root);
         put_u16le(new_root + 8, 2); // count = 2
 
         memset(node_key(new_root, t->table, 0), 0, t->table->key_size);
@@ -429,42 +429,42 @@ void btree_insert_apply(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, const 
     }
 }
 
-static uint8_t removal_level(const sprawl_tree *t, uint8_t *path[TREE_HEIGHT_MAX]) {
-    uint8_t level = 0;
+static u8 removal_level(const sprawl_tree *t, u8 *path[TREE_HEIGHT_MAX]) {
+    u8 level = 0;
     while (level < t->height && PAGE_COUNT(path[level]) == 1) level++;
     return level;
 }
 
-SprawlResult btree_delete_prepare(sprawl_cache *c, const sprawl_tree *t, const uint8_t *key, 
+SprawlResult btree_delete_prepare(sprawl_cache *c, const sprawl_tree *t, const u8 *key, 
                                   bool *found) {
     tree_check(t);
     *found = false;
     if (t->height == 0) return SprawlResult_OK;
-    uint8_t *path[TREE_HEIGHT_MAX];
-    uint32_t child_idx[TREE_HEIGHT_MAX];
+    u8 *path[TREE_HEIGHT_MAX];
+    u32 child_idx[TREE_HEIGHT_MAX];
     SprawlResult walkdown_result = walk_and_pin(c, t, key, path, child_idx);
     if (walkdown_result != SprawlResult_OK) { 
         return walkdown_result; 
     }
 
-    uint32_t idx;
+    u32 idx;
     *found = leaf_find(path[0], t->table, key, &idx);
     return SprawlResult_OK;
 }
 
-void btree_delete_apply(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, const uint8_t *key) {
+void btree_delete_apply(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, const u8 *key) {
     tree_check(t);
     collapse_root(c, a, t);
 
-    uint32_t idx;
-    uint8_t *path[TREE_HEIGHT_MAX];
-    uint32_t child_idx[TREE_HEIGHT_MAX]; 
-    uint8_t *leaf = walk_pinned(c, t, key, path, child_idx);
+    u32 idx;
+    u8 *path[TREE_HEIGHT_MAX];
+    u32 child_idx[TREE_HEIGHT_MAX]; 
+    u8 *leaf = walk_pinned(c, t, key, path, child_idx);
     CHECK(leaf_find(leaf, t->table, key, &idx));
 
-    uint8_t stop = removal_level(t, path);
+    u8 stop = removal_level(t, path);
 
-    for (uint8_t i = 0; i < stop; i++) {
+    for (u8 i = 0; i < stop; i++) {
         page_free(c, a, path[i]);
     }
 
@@ -476,15 +476,15 @@ void btree_delete_apply(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, const 
     }
 
     // simple removal
-    uint32_t i = (stop == 0) ? idx : child_idx[stop];
+    u32 i = (stop == 0) ? idx : child_idx[stop];
 
-    uint64_t old_page_num = PAGE_PAGENUM(path[stop]);
-    uint64_t new_page_num = page_make_changeable(c, a, path[stop]);
+    u64 old_page_num = PAGE_PAGENUM(path[stop]);
+    u64 new_page_num = page_make_changeable(c, a, path[stop]);
     page_remove(t, path[stop], i);
-    for (uint8_t level = stop + 1; level < t->height; level++) {
+    for (u8 level = stop + 1; level < t->height; level++) {
         if (new_page_num == old_page_num) return;
         old_page_num = PAGE_PAGENUM(path[level]);
-        uint64_t new_parent_num = page_make_changeable(c, a, path[level]);
+        u64 new_parent_num = page_make_changeable(c, a, path[level]);
         put_u64le(node_value(path[level], t->table, level, child_idx[level]), new_page_num);
         new_page_num = new_parent_num;
     }
@@ -493,8 +493,8 @@ void btree_delete_apply(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, const 
 }
 
 SprawlResult btree_check(sprawl_cache *c, const sprawl_tree *t, btree_check_state *s, 
-                         void (*visit)(void *, uint64_t), void *ctx, 
-                         uint64_t *entries_out) {
+                         void (*visit)(void *, u64), void *ctx, 
+                         u64 *entries_out) {
     tree_check(t);
     if (t->height == 0) {
         *entries_out = 0;
@@ -520,7 +520,7 @@ SprawlResult btree_check(sprawl_cache *c, const sprawl_tree *t, btree_check_stat
     SprawlResult r = SprawlResult_OK;
     while (s->fp > 0) {
         check_frame *f = &s->frames[s->fp-1];
-        uint8_t *page;
+        u8 *page;
 
         if (!s->waiting) {
             r = cache_reserve(c, 1);
@@ -543,7 +543,7 @@ SprawlResult btree_check(sprawl_cache *c, const sprawl_tree *t, btree_check_stat
 
             // bounds 
             if (f->has_lo || f->has_hi) {
-                for (uint32_t i = (f->level == 0) ? 0 : 1; i < h.count; i++) {
+                for (u32 i = (f->level == 0) ? 0 : 1; i < h.count; i++) {
                     if (f->has_lo && memcmp(node_key(page, t->table, i), f->lo, t->table->key_size) < 0) {
                         r = SprawlResult_Corrupt;
                         break;
@@ -572,7 +572,7 @@ SprawlResult btree_check(sprawl_cache *c, const sprawl_tree *t, btree_check_stat
             continue;
         }
 
-        uint64_t child_page_num = get_u64le(node_value(page, t->table, f->level, f->next_child));
+        u64 child_page_num = get_u64le(node_value(page, t->table, f->level, f->next_child));
 
         CHECK(s->fp < TREE_HEIGHT_MAX);
         check_frame *child_frame = &s->frames[s->fp];

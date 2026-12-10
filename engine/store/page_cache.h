@@ -26,22 +26,22 @@ typedef enum {
 } RawState;
 
 typedef struct {
-    uint64_t page_num;
-    uint8_t state;       // SlotState
+    u64 page_num;
+    u8 state;       // SlotState
     bool pinned;         // This page is in use; do not evict it
     bool referenced;     // for clock page replacement
     SprawlResult error;
 } sprawl_cache_slot;
 
 typedef struct {
-    uint8_t (*pages)[PAGE_SIZE_BYTES];
+    u8 (*pages)[PAGE_SIZE_BYTES];
     sprawl_cache_slot *slots;
-    uint32_t slot_count;
-    uint32_t hand; 
-    uint32_t reserved;
-    uint64_t generation;
-    uint32_t in_flight;
-    uint8_t raw_state; // RawState
+    u32 slot_count;
+    u32 hand; 
+    u32 reserved;
+    u64 generation;
+    u32 in_flight;
+    u8 raw_state; // RawState
     SprawlResult raw_result; 
     sprawl_io io;
 } sprawl_cache;
@@ -59,13 +59,13 @@ typedef struct {
 */
 
 // Initialize a page cache
-void cache_init(sprawl_cache *c, uint8_t (*pages)[PAGE_SIZE_BYTES], sprawl_cache_slot *slots, uint32_t slot_count, sprawl_io io);
+void cache_init(sprawl_cache *c, u8 (*pages)[PAGE_SIZE_BYTES], sprawl_cache_slot *slots, u32 slot_count, sprawl_io io);
 
 // Reserve (n) cache slots in advance, writing pages early if necessary to 
 // free up slots. returns Pending if the cache is awaiting writes (the caller must 
 // retry later after polling), OK if the reservation was successful, or the 
 // most severe underlying error if an earlier write failed.
-SprawlResult cache_reserve(sprawl_cache *c, uint32_t n);
+SprawlResult cache_reserve(sprawl_cache *c, u32 n);
 
 // pins the requested page in the cache. if the page is not already in the cache,
 // a read request is submitted to the IO queue. returns Pending if the read request 
@@ -73,26 +73,26 @@ SprawlResult cache_reserve(sprawl_cache *c, uint32_t n);
 // completed and the page is valid, or the underlying error if the read or 
 // verification failed. 
 // On a successful pin, `page_out` references the requested page.
-SprawlResult cache_pin(sprawl_cache *c, uint64_t page_num, PageKind kind, uint8_t table, uint8_t **page);
+SprawlResult cache_pin(sprawl_cache *c, u64 page_num, PageKind kind, u8 table, u8 **page);
 
 // pins a new, empty page in the cache. returns a pointer to the new page
-uint8_t *cache_pin_new(sprawl_cache *c, uint64_t page_num);
+u8 *cache_pin_new(sprawl_cache *c, u64 page_num);
 
 // returns an already-pinned page matching the requested page_num
-uint8_t *cache_pinned(sprawl_cache *c, uint64_t page_num);
+u8 *cache_pinned(sprawl_cache *c, u64 page_num);
 
 // consumes the completion queue, updating the relevant slot states and the cache's 
 // in_flight counter.
 void cache_poll(sprawl_cache *c);
 
 // marks a cached page as dirty
-void cache_mark_dirty(sprawl_cache *c, uint8_t *page);
+void cache_mark_dirty(sprawl_cache *c, u8 *page);
 
 // copy-on-write: updates a cached page's page_num
-void cache_cow(sprawl_cache *c, uint8_t *page, uint64_t page_num_new);
+void cache_cow(sprawl_cache *c, u8 *page, u64 page_num_new);
 
 // frees a cached page
-void cache_drop(sprawl_cache *c, const uint8_t *page);
+void cache_drop(sprawl_cache *c, const u8 *page);
 
 // clears all pins, resets any failed requests, and sets reserved = 0
 void cache_unpin_all(sprawl_cache *c);
@@ -105,7 +105,7 @@ SprawlResult cache_write_dirty(sprawl_cache *c);
 // submits an IO operation over the raw channel, and returns the result. The caller 
 // must continuously poll and re-call, passing the same arguments, until the return 
 // value is not Pending.
-SprawlResult cache_raw(sprawl_cache *c, IoOp op, uint64_t page_num, uint8_t *buf);
+SprawlResult cache_raw(sprawl_cache *c, IoOp op, u64 page_num, u8 *buf);
 
 // submits an IO flush. returns Pending while the request is in flight (the caller 
 // must retry later after polling), then the result of the request when it has finished.
