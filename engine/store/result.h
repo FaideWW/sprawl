@@ -1,7 +1,6 @@
 #ifndef SPRAWL_RESULT_H_
 #define SPRAWL_RESULT_H_
 
-#include <stdint.h>
 #include "sprawl_types.h"
 
 typedef enum {
@@ -14,12 +13,14 @@ typedef enum {
     SprawlResult_Invalid = 6,
 } SprawlResult;
 
+// higher -> more severe
 static inline u32 result_severity(SprawlResult r) {
     switch (r) {
         case SprawlResult_OK: return 0;
-        case SprawlResult_NoSpace: return 1;
-        case SprawlResult_IOError: return 2;
-        default: return 3;
+        case SprawlResult_Invalid: return 1;
+        case SprawlResult_NoSpace: return 2;
+        case SprawlResult_IOError: return 3;
+        default: return 4;
     }
 }
 

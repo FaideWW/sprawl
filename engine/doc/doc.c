@@ -9,7 +9,6 @@
 #include "result.h"
 #include "store.h"
 
-// FIXME: stroke_size_bytes and points_size_bytes can be constants
 void doc_tables(sprawl_table *tables, u16 stroke_size_bytes, u16 points_size_bytes) {
     tables[DocTable_Strokes].id = DocTable_Strokes + 1; // table id 0 is reserved for out-of-tree pages
     tables[DocTable_Strokes].key_size = DOC_ID_SIZE;

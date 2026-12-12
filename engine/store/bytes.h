@@ -98,13 +98,16 @@ static inline void put_u32be(u8 *b, u32 v) {
 } 
 
 static inline f32 get_f32le(const u8 *b) {
+    u32 u = get_u32le(b);
     f32 f;
-    memcpy(&f, b, sizeof(f32));
+    memcpy(&f, &u, sizeof(f32));
     return f;
 }
 
 static inline void put_f32le(u8 *b, f32 v) {
-    memcpy(b, &v, sizeof(f32));
+    u32 u;
+    memcpy(&u, &v, sizeof(f32));
+    put_u32le(b, u);
 }
 
 #endif

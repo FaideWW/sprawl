@@ -2,7 +2,7 @@
 #define SPRAWL_TESTS_H_
 
 #include <stdint.h>
-#include <stdio.h> //IWYU pragma: export
+#include <stdio.h> // IWYU pragma: export
 #include <time.h>
 #include "bytes.h"
 
@@ -15,6 +15,7 @@ void test_freelist(u64 seed);
 void test_store(u64 seed);
 
 void test_doc(u64 seed);
+void test_board(u64 seed);
 
 static f64 now_s(void) {
     struct timespec ts;

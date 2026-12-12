@@ -19,6 +19,7 @@ static void run_all(u64 seed) {
     TIMED(test_store(seed));
 
     TIMED(test_doc(seed));
+    TIMED(test_board(seed));
 }
 
 
