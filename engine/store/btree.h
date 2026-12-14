@@ -66,6 +66,11 @@ SprawlResult btree_seek(sprawl_cache *c, const sprawl_tree *t, const u8 *key,
 // The caller must cache_reserve at least `2 * t->height + 1` slots before calling insert_prepare.
 SprawlResult btree_insert_prepare(sprawl_cache *c, const sprawl_tree *t, const u8 *key);
 
+// same as insert_prepare, but pins enough pages for `count` insertions.
+// The caller must cache_reserve at least `count * (2 * t->height + 1)` slots before 
+// calling insert_batch_prepare.
+SprawlResult btree_insert_batch_prepare(sprawl_cache *c, const sprawl_tree *t, const u8 *keys, u32 count);
+
 // inserts the entry into the tree, splitting pages if necessary. If a root collapse is pending,
 // insert_apply will first perform this collapse, meaning it's possible for a tree to be smaller 
 // than it was before the call.

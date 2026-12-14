@@ -59,6 +59,19 @@ static inline void put_u16le(u8 *b, u16 v) {
     b[1] = (u8) (v >> 8);
 } 
 
+static inline f32 get_f32le(const u8 *b) {
+    u32 u = get_u32le(b);
+    f32 f;
+    memcpy(&f, &u, sizeof(f32));
+    return f;
+}
+
+static inline void put_f32le(u8 *b, f32 v) {
+    u32 u;
+    memcpy(&u, &v, sizeof(f32));
+    put_u32le(b, u);
+}
+
 // Big-endian
 static inline u64 get_u64be(const u8 *b) {
     return ((u64)(*b) << 56 | 
@@ -95,19 +108,15 @@ static inline void put_u32be(u8 *b, u32 v) {
     b[1] = (u8) (v >> 16);
     b[2] = (u8) (v >> 8);
     b[3] = (u8) v;
-} 
-
-static inline f32 get_f32le(const u8 *b) {
-    u32 u = get_u32le(b);
-    f32 f;
-    memcpy(&f, &u, sizeof(f32));
-    return f;
 }
 
-static inline void put_f32le(u8 *b, f32 v) {
-    u32 u;
-    memcpy(&u, &v, sizeof(f32));
-    put_u32le(b, u);
+static inline u16 get_u16be(const u8 *b) {
+    return (u16)(b[0] << 8 | b[1]);
+}
+
+static inline void put_u16be(u8 *b, u16 v) {
+    b[0] = (u8) (v >> 8);
+    b[1] = (u8) v;
 }
 
 #endif

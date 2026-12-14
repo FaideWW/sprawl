@@ -6,11 +6,13 @@
 #if defined(SPRAWL_PROFILE_TEST)
 #   define PAGE_SIZE_BYTES 512
 #   define DOC_CACHE_SLOTS 100
+#   define BOARD_CACHE_SLOTS 142
 #   define CHUNK_POINTS_MAX 14
 #   define CHUNK_SIZE_BYTES (CHUNK_POINTS_MAX * 12)
 #elif defined(SPRAWL_PROFILE_BROWSER)
 #   define PAGE_SIZE_BYTES KB(16)
 #   define DOC_CACHE_SLOTS 4096         // 64MB
+#   define BOARD_CACHE_SLOTS 4096
 #   define CHUNK_POINTS_MAX 64
 #   define CHUNK_SIZE_BYTES (CHUNK_POINTS_MAX * 12)         
 #else 

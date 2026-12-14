@@ -19,9 +19,9 @@
 #define WRITERS_MAX 256
 
 // fixtures
-static u8 pages[DOC_CACHE_SLOTS][PAGE_SIZE_BYTES];
-static sprawl_cache_slot slots[DOC_CACHE_SLOTS];
-static sprawl_table tables[DOC_TABLE_COUNT];
+static u8 pages[BOARD_CACHE_SLOTS][PAGE_SIZE_BYTES];
+static sprawl_cache_slot slots[BOARD_CACHE_SLOTS];
+static sprawl_table tables[BOARD_TABLE_COUNT];
 static sprawl_cache c;
 static sprawl_store s;
 static mem_io m;
@@ -47,10 +47,10 @@ static u32 writer_count;
 
 static void restart(u64 *rng) {
     memset(&s, 0, sizeof(s));
-    cache_init(&c, pages, slots, DOC_CACHE_SLOTS, mem_io_adapter(&m));
+    cache_init(&c, pages, slots, BOARD_CACHE_SLOTS, mem_io_adapter(&m));
     board_tables(tables);
     SprawlResult r;
-    RUN(&c, r, store_open(&s, &c, tables, DOC_TABLE_COUNT));
+    RUN(&c, r, store_open(&s, &c, tables, BOARD_TABLE_COUNT));
     CHECK(r == SprawlResult_OK);
     CHECK(writer_count < WRITERS_MAX);
     while (writers[writer_count].id == 0) writers[writer_count].id = rng_next(rng);
@@ -62,13 +62,13 @@ static void restart(u64 *rng) {
 static void fresh(u64 *rng) {
     mem_io_init(&m, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
     memset(&s, 0, sizeof(s));
-    cache_init(&c, pages, slots, DOC_CACHE_SLOTS, mem_io_adapter(&m));
+    cache_init(&c, pages, slots, BOARD_CACHE_SLOTS, mem_io_adapter(&m));
     board_tables(tables);
 
     u8 doc_id[16];
     memset(doc_id, 0, sizeof(doc_id));
     SprawlResult r;
-    RUN(&c, r, store_create(&s, &c, tables, DOC_TABLE_COUNT, doc_id));
+    RUN(&c, r, store_create(&s, &c, tables, BOARD_TABLE_COUNT, doc_id));
     CHECK(r == SprawlResult_OK);
     memset(model, 0, sizeof(model));
     model_count = 0;

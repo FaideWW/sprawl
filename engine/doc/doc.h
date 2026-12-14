@@ -44,6 +44,7 @@ enum {
     DocStep_PointsGet,
     DocStep_StrokeVisible,
     DocStep_ContextGet,
+    DocStep_Count,
 };
 
 typedef struct {
@@ -68,6 +69,8 @@ sprawl_id doc_id_value_get(const u8 in[DOC_ID_SIZE]);
 
 SprawlResult doc_stroke_create(sprawl_doc *d, sprawl_id id, const u8 *record);
 SprawlResult doc_points_put(sprawl_doc *d, sprawl_id id, u32 index, const u8 *chunk);
+SprawlResult doc_points_put_prepare(sprawl_doc *d, sprawl_id id, u32 index);
+void doc_points_put_apply(sprawl_doc *d, sprawl_id id, u32 index, const u8 *chunk);
 
 SprawlResult doc_stroke_add_dot(sprawl_doc *d, sprawl_id id, sprawl_dot *dot_out);
 
@@ -75,5 +78,9 @@ SprawlResult doc_stroke_get(sprawl_doc *d, sprawl_id id, u8 *stroke_out, bool *f
 SprawlResult doc_points_get(sprawl_doc *d, sprawl_id id, u32 index, u8 *chunk_out, bool *found);
 SprawlResult doc_stroke_visible(sprawl_doc *d, sprawl_id id, bool *visible);
 SprawlResult doc_context_get(sprawl_doc *d, u64 writer, u32 *max_seq_out);
+
+SprawlResult doc_op_begin(sprawl_doc *d, u8 step, u32 n);
+SprawlResult doc_op_read_begin(sprawl_doc *d, u8 step, u32 n);
+SprawlResult doc_op_end(sprawl_doc *d, SprawlResult r);
 
 #endif // SPRAWL_DOC_H_

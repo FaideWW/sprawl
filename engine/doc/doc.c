@@ -86,7 +86,7 @@ sprawl_id doc_id_value_get(const u8 in[DOC_ID_SIZE]) {
     };
 }
 
-static SprawlResult op_begin(sprawl_doc *d, u8 step, u32 n) {
+SprawlResult doc_op_begin(sprawl_doc *d, u8 step, u32 n) {
     CHECK(d->step == DocStep_None || d->step == step);
     if (d->step == DocStep_None) {
         SprawlResult r = cache_reserve(d->s->c, n + FL_RESERVE(n));
@@ -96,7 +96,7 @@ static SprawlResult op_begin(sprawl_doc *d, u8 step, u32 n) {
     return SprawlResult_OK;
 }
 
-static SprawlResult op_read_begin(sprawl_doc *d, u8 step, u32 n) {
+SprawlResult doc_op_read_begin(sprawl_doc *d, u8 step, u32 n) {
     CHECK(d->step == DocStep_None || d->step == step);
     if (d->step == DocStep_None) {
         SprawlResult r = cache_reserve(d->s->c, n);
@@ -106,7 +106,7 @@ static SprawlResult op_read_begin(sprawl_doc *d, u8 step, u32 n) {
     return SprawlResult_OK;
 }
 
-static SprawlResult op_end(sprawl_doc *d, SprawlResult r) {
+SprawlResult doc_op_end(sprawl_doc *d, SprawlResult r) {
     if (r == SprawlResult_Pending) return r;
     cache_unpin_all(d->s->c);
     d->step = DocStep_None;
@@ -124,39 +124,50 @@ SprawlResult doc_stroke_create(sprawl_doc *d, sprawl_id id, const u8 *record) {
 
     u32 total_reserve = 2 * RESERVE_ADD;
     
-    SprawlResult r = op_begin(d, DocStep_StrokeCreate, total_reserve);
+    SprawlResult r = doc_op_begin(d, DocStep_StrokeCreate, total_reserve);
     if (r == SprawlResult_OK) {
         r = result_fold(r, freelist_prepare(&d->s->f, total_reserve));
         r = result_fold(r, btree_insert_prepare(d->s->c, strokes, k));
         r = result_fold(r, btree_insert_prepare(d->s->c, dead, k));
     }
-    if (r != SprawlResult_OK) return op_end(d, r);
+    if (r != SprawlResult_OK) return doc_op_end(d, r);
 
     btree_insert_apply(d->s->c, &alloc, strokes, k, record);
     btree_insert_apply(d->s->c, &alloc, dead, k, k);
     
-    return op_end(d, r);
+    return doc_op_end(d, r);
 }
 
 SprawlResult doc_points_put(sprawl_doc *d, sprawl_id id, u32 index, const u8 *chunk) {
+    u32 total_reserve = RESERVE_ADD;
+    SprawlResult r = doc_op_begin(d, DocStep_PointsPut, total_reserve);
+    if (r == SprawlResult_OK) {
+        r = result_fold(r, freelist_prepare(&d->s->f, total_reserve));
+        r = result_fold(r, doc_points_put_prepare(d, id, index));
+    }
+    if (r != SprawlResult_OK) return doc_op_end(d, r);
+
+    doc_points_put_apply(d, id, index, chunk);
+    
+    return doc_op_end(d, r);
+}
+
+SprawlResult doc_points_put_prepare(sprawl_doc *d, sprawl_id id, u32 index) {
+    sprawl_tree *points = &d->s->trees[DocTable_Points];
+    u8 k[DOC_ID_SIZE + sizeof(index)];
+    doc_id_key_put(k, id);
+    put_u32be(k + DOC_ID_SIZE, index);
+
+    return btree_insert_prepare(d->s->c, points, k);
+}
+
+void doc_points_put_apply(sprawl_doc *d, sprawl_id id, u32 index, const u8 *chunk) {
     sprawl_tree *points = &d->s->trees[DocTable_Points];
     sprawl_alloc alloc = store_alloc(d->s);
     u8 k[DOC_ID_SIZE + sizeof(index)];
     doc_id_key_put(k, id);
     put_u32be(k + DOC_ID_SIZE, index);
-
-    u32 total_reserve = RESERVE_ADD;
-
-    SprawlResult r = op_begin(d, DocStep_PointsPut, total_reserve);
-    if (r == SprawlResult_OK) {
-        r = result_fold(r, freelist_prepare(&d->s->f, total_reserve));
-        r = result_fold(r, btree_insert_prepare(d->s->c, points, k));
-    }
-    if (r != SprawlResult_OK) return op_end(d, r);
-
     btree_insert_apply(d->s->c, &alloc, points, k, chunk);
-    
-    return op_end(d, r);
 }
 
 SprawlResult doc_stroke_add_dot(sprawl_doc *d, sprawl_id id, sprawl_dot *dot_out) {
@@ -187,7 +198,7 @@ SprawlResult doc_stroke_add_dot(sprawl_doc *d, sprawl_id id, sprawl_dot *dot_out
     u32 total_reserve = RESERVE_STROKE_ADD_DOT;
     
     bool dead_found;
-    SprawlResult r = op_begin(d, DocStep_StrokeAddDot, total_reserve);
+    SprawlResult r = doc_op_begin(d, DocStep_StrokeAddDot, total_reserve);
     if (r == SprawlResult_OK) {
         r = result_fold(r, freelist_prepare(&d->s->f, total_reserve));
         r = result_fold(r, btree_delete_prepare(d->s->c, dead, id_dot_k, &dead_found));
@@ -195,7 +206,7 @@ SprawlResult doc_stroke_add_dot(sprawl_doc *d, sprawl_id id, sprawl_dot *dot_out
         r = result_fold(r, btree_insert_prepare(d->s->c, dot_strokes, id_dot_k + DOC_ID_SIZE));
         r = result_fold(r, btree_insert_prepare(d->s->c, context, id_dot_k + DOC_ID_SIZE));
     }
-    if (r != SprawlResult_OK) return op_end(d, r);
+    if (r != SprawlResult_OK) return doc_op_end(d, r);
     CHECK(dead_found);
 
     dot_out->writer = d->writer;
@@ -205,7 +216,7 @@ SprawlResult doc_stroke_add_dot(sprawl_doc *d, sprawl_id id, sprawl_dot *dot_out
     btree_insert_apply(d->s->c, &alloc, dot_strokes, id_dot_k + DOC_ID_SIZE, id_v);
     btree_insert_apply(d->s->c, &alloc, context, id_dot_k + DOC_ID_SIZE, context_v);
 
-    return op_end(d, r);
+    return doc_op_end(d, r);
 }
 
 SprawlResult doc_stroke_get(sprawl_doc *d, sprawl_id id, u8 *stroke_out, bool *found) {
@@ -214,9 +225,9 @@ SprawlResult doc_stroke_get(sprawl_doc *d, sprawl_id id, u8 *stroke_out, bool *f
     u8 k[DOC_ID_SIZE];
     doc_id_key_put(k, id);
 
-    SprawlResult r = op_read_begin(d, DocStep_StrokeGet, RESERVE_GET);
+    SprawlResult r = doc_op_read_begin(d, DocStep_StrokeGet, RESERVE_GET);
     if (r == SprawlResult_OK) r = btree_get(d->s->c, strokes, k, stroke_out, found);
-    return op_end(d, r);
+    return doc_op_end(d, r);
 }
 
 SprawlResult doc_points_get(sprawl_doc *d, sprawl_id id, u32 index, u8 *chunk_out, bool *found) {
@@ -226,9 +237,9 @@ SprawlResult doc_points_get(sprawl_doc *d, sprawl_id id, u32 index, u8 *chunk_ou
     doc_id_key_put(k, id);
     put_u32be(k + DOC_ID_SIZE, index);
 
-    SprawlResult r = op_read_begin(d, DocStep_PointsGet, RESERVE_GET);
+    SprawlResult r = doc_op_read_begin(d, DocStep_PointsGet, RESERVE_GET);
     if (r == SprawlResult_OK) r = btree_get(d->s->c, points, k, chunk_out, found);
-    return op_end(d, r);
+    return doc_op_end(d, r);
 }
 
 SprawlResult doc_context_get(sprawl_doc *d, u64 writer, u32 *max_seq_out) {
@@ -239,12 +250,12 @@ SprawlResult doc_context_get(sprawl_doc *d, u64 writer, u32 *max_seq_out) {
 
     bool found;
     u8 v[sizeof(u32)] = {0};
-    SprawlResult r = op_read_begin(d, DocStep_ContextGet, RESERVE_GET);
+    SprawlResult r = doc_op_read_begin(d, DocStep_ContextGet, RESERVE_GET);
     if (r == SprawlResult_OK) r = btree_get(d->s->c, context, k, v, &found);
-    if (r != SprawlResult_OK) return op_end(d, r);
+    if (r != SprawlResult_OK) return doc_op_end(d, r);
 
     *max_seq_out = (found) ? get_u32le(v) : 0;
-    return op_end(d, r);
+    return doc_op_end(d, r);
 }
 
 SprawlResult doc_stroke_visible(sprawl_doc *d, sprawl_id id, bool *visible) {
@@ -257,12 +268,12 @@ SprawlResult doc_stroke_visible(sprawl_doc *d, sprawl_id id, bool *visible) {
     u8 v[1];
 
     bool found;
-    SprawlResult r = op_read_begin(d, DocStep_StrokeVisible, RESERVE_SEEK);
+    SprawlResult r = doc_op_read_begin(d, DocStep_StrokeVisible, RESERVE_SEEK);
     // seek against the stroke id prefix; if any keys matching this prefix exist, 
     // then the stroke is visible
     if (r == SprawlResult_OK) r = btree_seek(d->s->c, stroke_dots, k_in, k_out, v, &found);
-    if (r != SprawlResult_OK) return op_end(d, r);
+    if (r != SprawlResult_OK) return doc_op_end(d, r);
     
     *visible = (found && memcmp(k_out, k_in, DOC_ID_SIZE) == 0);
-    return op_end(d, r);
+    return doc_op_end(d, r);
 }

@@ -206,21 +206,41 @@ SprawlResult btree_seek(sprawl_cache *c, const sprawl_tree *t, const u8 *key,
 }
 
 SprawlResult btree_insert_prepare(sprawl_cache *c, const sprawl_tree *t, const u8 *key) {
+    return btree_insert_batch_prepare(c, t, key, 1);
+}
+
+SprawlResult btree_insert_batch_prepare(sprawl_cache *c, const sprawl_tree *t, const u8 *keys, u32 count) {
+    CHECK(count >= 1);
+    if (t->height >= TREE_HEIGHT_MAX - 1) {
+        // guarantee that if we are within one split of max height, we cannot split more than once
+        CHECK(2 + count - 1 <= node_cap(t->table, 1));
+    }
     tree_check(t);
     if (t->height == 0) return SprawlResult_OK;
-    u8 *path[TREE_HEIGHT_MAX];
-    u32 child_idx[TREE_HEIGHT_MAX];
-    SprawlResult r = walk_and_pin(c, t, key, path, child_idx);
-    if (r != SprawlResult_OK || t->height < TREE_HEIGHT_MAX) return r;
 
-    // check if an insert will root split and increase the tree's height 
-    u32 idx;
-    if (leaf_find(path[0], t->table, key, &idx)) return SprawlResult_OK;
-    for (u8 level = 0; level < t->height; level++) {
-        if (PAGE_COUNT(path[level]) < node_cap(t->table, level)) return SprawlResult_OK;
+    SprawlResult r = SprawlResult_OK;
+    for (u32 i = 0; i < count; i++) {
+        u8 *path[TREE_HEIGHT_MAX];
+        u32 child_idx[TREE_HEIGHT_MAX];
+        const u8 *key_i = keys + (i * t->table->key_size);
+        
+        SprawlResult walk_r = walk_and_pin(c, t, key_i, path, child_idx);
+        r = result_fold(r, walk_r);
+        u32 idx;
+        if (walk_r == SprawlResult_OK && t->height == TREE_HEIGHT_MAX && !leaf_find(path[0], t->table, key_i, &idx)) {
+            bool table_full = true;
+            for (u8 level = 0; level < t->height; level++) {
+                if (PAGE_COUNT(path[level]) + count <= node_cap(t->table, level)) {
+                    table_full = false;
+                    break;
+                }
+            }
+
+            if (table_full) r = result_fold(r, SprawlResult_TableFull);
+        }
     }
 
-    return SprawlResult_TableFull;
+    return r;
 }
 
 static u64 page_make_changeable(sprawl_cache *c, sprawl_alloc *a, u8 *page) {

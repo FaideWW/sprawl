@@ -3,9 +3,11 @@
 
 #include "btree.h"
 #include "doc.h"
+#include "freelist.h"
 #include "profile.h"
 #include "result.h"
 #include "sprawl_types.h"
+#include "store.h"
 
 /**
 * Stroke record (DocTable_Strokes)
@@ -31,6 +33,44 @@
 
 #define CHUNK_SEGMENTS_MAX (CHUNK_POINTS_MAX - 3)
 _Static_assert(CHUNK_POINTS_MAX >= 4, "chunk must hold at least 1 segment and 2 extra curve control points");
+
+#define BoardTable_Spatial DOC_TABLE_COUNT
+#define BOARD_TABLE_COUNT (DOC_TABLE_COUNT + 1)
+_Static_assert(BOARD_TABLE_COUNT <= STORE_TABLES_MAX, "store table count must hold all tables");
+
+/**
+* BoardTable_Spatial key layout
+* 
+*  offset   bytes   field       type    processing 
+*  0        2       level       i16     sign-biased big-endian ((u16)level ^ 0x8000u)
+*  2        16      cell_y      i128    (u64)hi ^ 0x8000000000000000ULL , lo
+*  18       16      cell_x      i128    (u64)hi ^ 0x8000000000000000ULL , lo
+*  34       16      stroke_id   u64,u64 
+*  50       4       chunk_index u32     
+*
+* BoardTable_Spatial value layout 
+*
+*  offset   bytes   field   type
+*  0        4       min_x   f32
+*  4        4       max_x   f32
+*  8        4       min_y   f32
+*  12       4       max_y   f32
+*/
+
+#define SPATIAL_KEY_SIZE_BYTES 54 
+#define SPATIAL_VALUE_SIZE_BYTES 16
+#define RESERVE_STROKE_CHUNK (5 * RESERVE_ADD)
+#define BOARD_OP_SLOTS_MAX (RESERVE_STROKE_CHUNK + FL_RESERVE(RESERVE_STROKE_CHUNK))
+_Static_assert(BOARD_OP_SLOTS_MAX <= BOARD_CACHE_SLOTS, "cache must hold a worst-case spatial index insert (4 BoardTable_Spatial + 1 DocTable_Points)");
+
+#define SPK_OFFSET_CELLY 2
+#define SPK_OFFSET_CELLX 18
+#define SPK_OFFSET_STROKEID 34
+#define SPK_OFFSET_CHUNKIDX 50
+
+enum {
+    BoardStep_StrokeChunk = DocStep_Count,
+};
 
 typedef struct {
     u64 lo;
@@ -77,7 +117,7 @@ typedef struct {
     u32 next_chunk;
 } sprawl_draw_op;
 
-void board_tables(sprawl_table *tables);
+void board_tables(sprawl_table tables[BOARD_TABLE_COUNT]);
 void board_init(sprawl_board *b, sprawl_doc *doc);
 
 u32 board_chunk_count(u32 point_count);
