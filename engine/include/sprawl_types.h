@@ -6,6 +6,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+_Noreturn void sprawl_panic(const char *file, int line, const char *cond);
+#define CHECK(cond) do { if (!(cond)) { sprawl_panic(__FILE__, __LINE__, #cond); } } while (0)
+
 typedef uint8_t  u8;
 typedef uint16_t u16;
 typedef uint32_t u32;

@@ -6,9 +6,30 @@
 #include <string.h>
 #include "sprawl_types.h"
 
-_Noreturn void sprawl_panic(const char *file, int line, const char *cond);
+// typecast helpers
+static inline u32 u32_from_f32(const f32 v) {
+    u32 u;
+    memcpy(&u, &v, sizeof(u32));
+    return u;
+}
 
-#define CHECK(cond) do { if (!(cond)) { sprawl_panic(__FILE__, __LINE__, #cond); } } while (0)
+static inline f32 f32_from_u32(const u32 v) {
+    f32 f;
+    memcpy(&f, &v, sizeof(f32));
+    return f;
+}
+
+static inline u64 u64_from_f64(const f64 v) {
+    u64 u;
+    memcpy(&u, &v, sizeof(u64));
+    return u;
+}
+
+static inline f64 f64_from_u64(const u64 v) {
+    f64 f;
+    memcpy(&f, &v, sizeof(f64));
+    return f;
+}
 
 
 // Little-endian
@@ -60,16 +81,11 @@ static inline void put_u16le(u8 *b, u16 v) {
 } 
 
 static inline f32 get_f32le(const u8 *b) {
-    u32 u = get_u32le(b);
-    f32 f;
-    memcpy(&f, &u, sizeof(f32));
-    return f;
+    return f32_from_u32(get_u32le(b));
 }
 
 static inline void put_f32le(u8 *b, f32 v) {
-    u32 u;
-    memcpy(&u, &v, sizeof(f32));
-    put_u32le(b, u);
+    put_u32le(b, u32_from_f32(v));
 }
 
 // Big-endian

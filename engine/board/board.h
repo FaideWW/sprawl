@@ -8,6 +8,7 @@
 #include "result.h"
 #include "sprawl_types.h"
 #include "store.h"
+#include "tile_math.h"
 
 /**
 * Stroke record (DocTable_Strokes)
@@ -70,12 +71,14 @@ _Static_assert(BOARD_OP_SLOTS_MAX <= BOARD_CACHE_SLOTS, "cache must hold a worst
 
 enum {
     BoardStep_StrokeChunk = DocStep_Count,
+    BoardStep_ViewSeek,
 };
 
-typedef struct {
-    u64 lo;
-    i64 hi;
-} sprawl_tile;
+enum {
+    SprawlViewQueryState_Seek = 0,
+    SprawlViewQueryState_CheckVisible,
+    SprawlViewQueryState_Done,
+};
 
 typedef struct {
     i8 scale_l;
@@ -84,8 +87,46 @@ typedef struct {
 } sprawl_anchor;
 
 typedef struct {
-    f32 min_x, min_y, max_x, max_y;
+    f32 min_x, max_x, min_y, max_y;
 } sprawl_bounds;
+
+typedef struct {
+    f64 min_x, max_x, min_y, max_y;
+} sprawl_view_bounds;
+
+typedef struct {
+    sprawl_id stroke_id;
+    u32 chunk_index;
+} sprawl_chunk_ref;
+
+typedef struct {
+    sprawl_view_bounds view;
+    sprawl_chunk_ref *out;
+    u32 count;
+    u32 cap;
+    bool incomplete; 
+
+    u8 state;
+    u8 seek_key[SPATIAL_KEY_SIZE_BYTES];
+    bool key_exhausted;
+
+    bool has_level; 
+    i16 level;
+    sprawl_tile qx0;
+    sprawl_tile qx1;
+    sprawl_tile qy0;
+    sprawl_tile qy1;
+    f32 q_frac_min_x;
+    f32 q_frac_max_x;
+    f32 q_frac_min_y;
+    f32 q_frac_max_y;
+
+    sprawl_id cand_id;
+    u32 cand_chunk;
+    bool has_vis_cache;
+    sprawl_id vis_id;
+    bool vis_val;
+} sprawl_view_query;
 
 typedef struct {
     sprawl_anchor anchor;
@@ -127,10 +168,12 @@ SprawlResult board_stroke_begin(sprawl_board *b, sprawl_id id, const sprawl_stro
 SprawlResult board_stroke_chunk(sprawl_board *b, sprawl_id id, const sprawl_stroke_record *rec, u32 chunk_index, const sprawl_point *chunk_points, u32 stored_count);
 SprawlResult board_stroke_finish(sprawl_board *b, sprawl_id id, sprawl_dot *dot_out);
 
-SprawlResult board_draw_init(sprawl_board *b, sprawl_draw_op *op, u64 now_ms, sprawl_anchor anchor, u32 color, f32 radius, const sprawl_point *points, u32 point_count);
-SprawlResult board_draw_step(sprawl_board *b, sprawl_draw_op *op);
-
 SprawlResult board_stroke_get(sprawl_board *b, sprawl_id id, sprawl_stroke_record *rec_out, bool *found_out);
 SprawlResult board_chunk_get(sprawl_board *b, sprawl_id id, u32 point_count, u32 chunk_index, sprawl_point *points_out, u32 *stored_count_out, bool *found_out);
 
+SprawlResult board_draw_init(sprawl_board *b, sprawl_draw_op *op, u64 now_ms, sprawl_anchor anchor, u32 color, f32 radius, const sprawl_point *points, u32 point_count);
+SprawlResult board_draw_step(sprawl_board *b, sprawl_draw_op *op);
+
+SprawlResult board_view_query_init(sprawl_view_query *q, sprawl_view_bounds view, sprawl_chunk_ref *out, u32 cap);
+SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 max_seeks, bool *done_out);
 #endif // SPRAWL_BOARD_H_

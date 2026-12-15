@@ -6,7 +6,9 @@
 #include "result.h"
 #include "sprawl_types.h"
 #include "store.h"
+#include "tile_math.h"
 #include <float.h>
+#include <stdint.h>
 #include <string.h>
 
 #define U64_SIGNBIAS 0x8000000000000000ULL
@@ -135,6 +137,18 @@ static f32 knot(vec2f a, vec2f b, f32 fallback) {
     return d;
 }
 
+static bool view_bounds_validate(const sprawl_view_bounds bounds) {
+    if (!__builtin_isfinite(bounds.min_x) || !__builtin_isfinite(bounds.max_x) || bounds.max_x < bounds.min_x) return false;
+    if (!__builtin_isfinite(bounds.min_y) || !__builtin_isfinite(bounds.max_y) || bounds.max_y < bounds.min_y) return false;
+    return true;
+}
+
+static bool bounds_validate(const sprawl_bounds bounds) {
+    if (!__builtin_isfinite(bounds.min_x) || !__builtin_isfinite(bounds.max_x) || bounds.max_x < bounds.min_x) return false;
+    if (!__builtin_isfinite(bounds.min_y) || !__builtin_isfinite(bounds.max_y) || bounds.max_y < bounds.min_y) return false;
+    return true;
+}
+
 static bool board_chunk_bounds(const sprawl_point *chunk_points, u32 stored_count, f32 radius, sprawl_bounds *bounds_out) {
     CHECK(__builtin_isfinite(radius) && radius >= 0.0f);
     CHECK(stored_count >= 4);
@@ -188,10 +202,7 @@ static bool board_chunk_bounds(const sprawl_point *chunk_points, u32 stored_coun
     bounds_out->min_y = min_y - radius;
     bounds_out->max_y = max_y + radius;
 
-    if (!__builtin_isfinite(bounds_out->min_x) || 
-        !__builtin_isfinite(bounds_out->max_x) ||
-        !__builtin_isfinite(bounds_out->min_y) || 
-        !__builtin_isfinite(bounds_out->max_y)) return false;
+    if (!bounds_validate(*bounds_out)) return false;
 
     return true;
 }
@@ -199,8 +210,7 @@ static bool board_chunk_bounds(const sprawl_point *chunk_points, u32 stored_coun
 static bool stroke_record_validate(const sprawl_stroke_record *rec) {
     if (rec->anchor.scale_l < -64 || rec->anchor.scale_l > 64) return false;
     if (!__builtin_isfinite(rec->radius) || rec->radius < 0.0f) return false;
-    if (!__builtin_isfinite(rec->bounds.min_x) || !__builtin_isfinite(rec->bounds.max_x) || rec->bounds.max_x < rec->bounds.min_x) return false;
-    if (!__builtin_isfinite(rec->bounds.min_y) || !__builtin_isfinite(rec->bounds.max_y) || rec->bounds.max_y < rec->bounds.min_y) return false;
+    if (!bounds_validate(rec->bounds)) return false;
     if (rec->point_count < 1) return false;
     return true;
 }
@@ -241,6 +251,22 @@ static bool chunk_validate(u32 point_count, u32 chunk_index, const sprawl_point 
     return true;
 }
 
+static void bounds_value_put(u8 out[SPATIAL_VALUE_SIZE_BYTES], sprawl_bounds v) {
+    put_f32le(out, v.min_x);
+    put_f32le(out+4, v.max_x);
+    put_f32le(out+8, v.min_y);
+    put_f32le(out+12, v.max_y);
+}
+
+static sprawl_bounds bounds_value_get(const u8 value_bytes[SPATIAL_VALUE_SIZE_BYTES]) {
+    sprawl_bounds bounds;
+    bounds.min_x = get_f32le(value_bytes);
+    bounds.max_x = get_f32le(value_bytes+4);
+    bounds.min_y = get_f32le(value_bytes+8);
+    bounds.max_y = get_f32le(value_bytes+12);
+    return bounds;
+}
+
 SprawlResult board_stroke_begin(sprawl_board *b, sprawl_id id, const sprawl_stroke_record *rec) {
     if (id.hlc == 0 || id.writer == 0) return SprawlResult_Invalid;
 
@@ -255,10 +281,7 @@ SprawlResult board_stroke_begin(sprawl_board *b, sprawl_id id, const sprawl_stro
     put_u64le(data + SR_OFFSET_TILEY + 8, (u64)rec->anchor.tile_y.hi);
     put_u32le(data + SR_OFFSET_COLOR, rec->color);
     put_f32le(data + SR_OFFSET_RADIUS, rec->radius);
-    put_f32le(data + SR_OFFSET_BOUNDS, rec->bounds.min_x);
-    put_f32le(data + SR_OFFSET_BOUNDS + 4, rec->bounds.max_x);
-    put_f32le(data + SR_OFFSET_BOUNDS + 8, rec->bounds.min_y);
-    put_f32le(data + SR_OFFSET_BOUNDS + 12, rec->bounds.max_y);
+    bounds_value_put(data + SR_OFFSET_BOUNDS, rec->bounds);
     put_u32le(data + SR_OFFSET_POINTCOUNT, rec->point_count);
 
     return doc_stroke_create(b->d, id, data);
@@ -275,14 +298,7 @@ static u32 chunk_bounds_k(sprawl_bounds chunk_bounds) {
     // tile size below the stroke's anchor level
     if (w <= 1.0) return 0;
 
-    // decompose the f64 w into its mantissa and signed exponent with a bitcast
-    u64 bits;
-    memcpy(&bits, &w, sizeof(u64));
-    u64 exp = ((bits >> 52) & 0x7FF) - 1023;
-    u64 mant = bits & ((1ULL << 52) - 1);
-
-    // either use the exponent directly if the float is 1.0 * 2^exp, or promote to 2^(exp+1)
-    return (mant == 0) ? (u32)exp : (u32)exp + 1;
+    return (u32)f64_ceil_log2(w);
 }
 
 typedef struct {
@@ -292,126 +308,6 @@ typedef struct {
     f32 rel_max[2];
 } sprawl_spatial_axis;
 
-typedef struct {
-    u64 w[3];
-} i192;
-
-static i192 i192_add(i192 a, i192 b) {
-    u64 carry = 0;
-    i192 out;
-    for (u32 i = 0; i < 3; i++) {
-        u64 sum1 = a.w[i] + b.w[i];
-        u64 c1 = (sum1 < a.w[i]) ? 1 : 0; // did a + b wrap
-        u64 sum2 = sum1 + carry;
-        u64 c2 = (sum2 < sum1) ? 1 : 0; // did adding the carry wrap
-        out.w[i] = sum2;
-        carry = c1 + c2;
-    }
-    return out;
-}
-
-static i192 i192_floor_f32(f32 v, f64 *frac_out) {
-    i192 w = {0};
-    *frac_out = 0.0f;
-    if (__builtin_fabsf(v) < 8388608.f) {
-        f32 v_floor = __builtin_floorf(v);
-        i64 floor_i64 = (i64)v_floor;
-        u64 sign = floor_i64 < 0 ? UINT64_MAX : 0;
-        w.w[0] = (u64)floor_i64;
-        w.w[1] = sign;
-        w.w[2] = sign;
-        *frac_out = (f64)(v - v_floor);
-    } else {
-        u32 bits;
-        memcpy(&bits, &v, sizeof(u32));
-        bool neg = (bits >> 31) != 0;
-        u32 exp = ((bits >> 23) & 0xFF) - 127;
-        u32 mant = (bits & 0x7FFFFF) | 0x800000;
-        u32 shift = exp - 23;
-        u32 word = shift / 64;
-        u32 bit = shift % 64;
-        if (bit > 40) {
-            w.w[word+1] = (u64)mant >> (64 - bit);
-        }
-
-        w.w[word] = (u64)mant << bit;
-
-        if (neg) {
-            w.w[0] = ~w.w[0];
-            w.w[1] = ~w.w[1];
-            w.w[2] = ~w.w[2];
-            i192 one = { .w= {1, 0, 0} };
-            w = i192_add(w, one);
-        }
-    }
-    return w;
-}
-
-// arithmetic right-shift: shift right by K bits, and sign-extend from the left.
-static i192 i192_ashr(i192 w, u32 k) {
-    i192 out = {0};
-    if (k == 0) return w;
-    u64 word_shift = k / 64;
-    u64 bit_shift = k % 64;
-    u64 sign_fill = ((i64)w.w[2] < 0) ? UINT64_MAX : 0;
-
-    for (u64 i = 0; i < 3; i++) {
-        u64 lo = (i + word_shift < 3) ? w.w[i + word_shift] : sign_fill;
-        u64 hi = (i + word_shift + 1 < 3) ? w.w[i + word_shift + 1] : sign_fill;
-
-        if (bit_shift == 0) { 
-            out.w[i] = lo; 
-        } else {
-            out.w[i] = (hi << (64 - bit_shift)) | (lo >> bit_shift);
-        }
-    }
-
-    return out;
-}
-
-static bool i192_fits_i128(i192 w) {
-    u64 sign_extension = 0;
-    if ((i64)w.w[1] < 0) {
-        sign_extension = UINT64_MAX;
-    }
-
-    return w.w[2] == sign_extension;
-}
-
-// i192 s   - a tile index in L-space (defined by anchor.scale_l)
-// u32 k    - a mapping to G-space (1 G-space cell = 2^k L-space cells)
-// f64 frac - an offset into s (in L-space)
-//
-// 1) Map `s` into G-space. `m = s - floor(s/2^k) * 2^k = s mod 2^k` - a value from [0, 2^k) representing the index of s into its G-cell 
-// 2) Add frac and normalize into G-cell local space: `(m + frac) / 2^k` - a value from [0, 1) inside a G-cell.
-// 
-static f64 rem_div_2k(i192 s, u32 k, f64 frac) {
-    // m <- s - cell * 2^k ; low k bits of s 
-    u64 m[3];
-    for (u32 i = 0; i < 3; i++) {
-        if (k >= (i + 1) * 64) {
-            m[i] = s.w[i];
-        } else if (k > i * 64) {
-            u32 keep = k - i * 64;
-            m[i] = s.w[i] & ((1ULL << keep) - 1ULL); 
-        } else {
-            m[i] = 0;
-        }
-    } 
-
-    // convert m into an f64, add frac, and * 2^(-k)
-    f64 p2_64 = 0x1p64;
-    f64 p2_128 = 0x1p128;
-
-    f64 num = (f64)m[2] * p2_128 + (f64)m[1] * p2_64 + (f64)m[0] + frac;
-
-    // build an IEEE-754 f64 of 2^(-k)
-    u64 scale_bits = (u64)(1023 - (i32)k) << 52;
-    f64 scale;
-    memcpy(&scale, &scale_bits, sizeof(f64));
-    
-    return num * scale;
-}
 
 // Computes the spatial axis of a tile-relative span v [min_v, max_v] for level k. 
 // The spatial axis is the G-relative position of v: its origin cell index cells[0] and the 
@@ -421,18 +317,11 @@ static f64 rem_div_2k(i192 s, u32 k, f64 frac) {
 // The spatial axis is written to axis_out.
 // Returns false if the span is invalid (overflows 2^128), true otherwise.
 static bool spatial_axis(sprawl_tile tile, f32 min_v, f32 max_v, u32 k, sprawl_spatial_axis *axis_out) {
-    i192 tile192 = {
-        .w = {
-            tile.lo,
-            (u64)tile.hi,
-            (tile.hi < 0) ? ~0ULL : 0,
-        },
-    };
-
+    i192 tile192 = i192_from_tile(tile);
     f64 frac0, frac1;
     // extract (integer_floor, float_fraction) from min_v and max_v
-    i192 i0 = i192_floor_f32(min_v, &frac0);
-    i192 i1 = i192_floor_f32(max_v, &frac1);
+    i192 i0 = i192_from_f64((f64)min_v, &frac0);
+    i192 i1 = i192_from_f64((f64)max_v, &frac1);
 
     // anchor-relative cell = tile + floor(v)
     i192 s0 = i192_add(tile192, i0);
@@ -454,8 +343,8 @@ static bool spatial_axis(sprawl_tile tile, f32 min_v, f32 max_v, u32 k, sprawl_s
     u32 cell_span = (axis_out->cells[0].lo == axis_out->cells[1].lo && axis_out->cells[0].hi == axis_out->cells[1].hi) ? 0 : 1;
 
     // cell-local bounds for c0:
-    f64 pos0 = rem_div_2k(s0, k, frac0);
-    f64 pos1 = rem_div_2k(s1, k, frac1);
+    f64 pos0 = i192_rem_div_2k(s0, k, frac0);
+    f64 pos1 = i192_rem_div_2k(s1, k, frac1);
 
     axis_out->rel_min[0] = (f32)pos0;
     axis_out->rel_max[0] = (f32)(pos1 + (f64)cell_span);
@@ -475,6 +364,36 @@ static bool spatial_axis(sprawl_tile tile, f32 min_v, f32 max_v, u32 k, sprawl_s
     return true;
 }
 
+typedef struct {
+    i16 level; 
+    sprawl_tile cell_y; 
+    sprawl_tile cell_x; 
+    sprawl_id stroke_id; 
+    u32 chunk_index;
+} spatial_key;
+
+static void spatial_key_put(u8 out[SPATIAL_KEY_SIZE_BYTES], spatial_key key) {
+    put_u16be(out, (u16)key.level ^ 0x8000u);
+    put_u64be(out + SPK_OFFSET_CELLY, (u64)key.cell_y.hi ^ U64_SIGNBIAS);
+    put_u64be(out + SPK_OFFSET_CELLY + 8, key.cell_y.lo);
+    put_u64be(out + SPK_OFFSET_CELLX, (u64)key.cell_x.hi ^ U64_SIGNBIAS);
+    put_u64be(out + SPK_OFFSET_CELLX + 8, key.cell_x.lo);
+    doc_id_key_put(out + SPK_OFFSET_STROKEID, key.stroke_id);
+    put_u32be(out + SPK_OFFSET_CHUNKIDX, key.chunk_index);
+}
+
+static spatial_key spatial_key_get(const u8 key_bytes[SPATIAL_KEY_SIZE_BYTES]) {
+    spatial_key key;
+    key.level = (i16)(get_u16be(key_bytes) ^ 0x8000u);
+    key.cell_y.hi = (i64)(get_u64be(key_bytes + SPK_OFFSET_CELLY) ^ U64_SIGNBIAS);
+    key.cell_y.lo = get_u64be(key_bytes + SPK_OFFSET_CELLY + 8);
+    key.cell_x.hi = (i64)(get_u64be(key_bytes + SPK_OFFSET_CELLX) ^ U64_SIGNBIAS);
+    key.cell_x.lo = get_u64be(key_bytes + SPK_OFFSET_CELLX + 8);
+    key.stroke_id = doc_id_key_get(key_bytes + SPK_OFFSET_STROKEID);
+    key.chunk_index = get_u32be(key_bytes + SPK_OFFSET_CHUNKIDX);
+    return key;
+}
+
 SprawlResult board_stroke_chunk(sprawl_board *b, sprawl_id id, const sprawl_stroke_record *rec, u32 chunk_index, const sprawl_point *chunk_points, u32 stored_count) {
     if (id.hlc == 0 || id.writer == 0) return SprawlResult_Invalid;
     if (!stroke_record_validate(rec)) return SprawlResult_Invalid;
@@ -484,10 +403,8 @@ SprawlResult board_stroke_chunk(sprawl_board *b, sprawl_id id, const sprawl_stro
 
     sprawl_bounds chunk_bounds; 
     if (!board_chunk_bounds(chunk_points, stored_count, rec->radius, &chunk_bounds)) return SprawlResult_Invalid;
-    if (chunk_bounds.min_x < rec->bounds.min_x || 
-        chunk_bounds.max_x > rec->bounds.max_x || 
-        chunk_bounds.min_y < rec->bounds.min_y || 
-        chunk_bounds.max_y > rec->bounds.max_y) return SprawlResult_Invalid;
+    if (chunk_bounds.min_x < rec->bounds.min_x || chunk_bounds.max_x > rec->bounds.max_x || 
+        chunk_bounds.min_y < rec->bounds.min_y || chunk_bounds.max_y > rec->bounds.max_y) return SprawlResult_Invalid;
 
     u32 k = chunk_bounds_k(chunk_bounds);
 
@@ -507,18 +424,20 @@ SprawlResult board_stroke_chunk(sprawl_board *b, sprawl_id id, const sprawl_stro
             u8 *key = spatial_keys + (entry_count * SPATIAL_KEY_SIZE_BYTES);
             u8 *value = spatial_values + (entry_count * SPATIAL_VALUE_SIZE_BYTES);
 
-            put_u16be(key, (u16)level ^ 0x8000u);
-            put_u64be(key + SPK_OFFSET_CELLY, (u64)spatial_y.cells[iy].hi ^ U64_SIGNBIAS);
-            put_u64be(key + SPK_OFFSET_CELLY + 8, spatial_y.cells[iy].lo);
-            put_u64be(key + SPK_OFFSET_CELLX, (u64)spatial_x.cells[ix].hi ^ U64_SIGNBIAS);
-            put_u64be(key + SPK_OFFSET_CELLX + 8, spatial_x.cells[ix].lo);
-            doc_id_key_put(key + SPK_OFFSET_STROKEID, id);
-            put_u32be(key + SPK_OFFSET_CHUNKIDX, chunk_index);
+            spatial_key sk = {
+                level, 
+                spatial_y.cells[iy], 
+                spatial_x.cells[ix], 
+                id, 
+                chunk_index,
+            };
+            spatial_key_put(key, sk);
 
-            put_f32le(value, spatial_x.rel_min[ix]);
-            put_f32le(value+4, spatial_x.rel_max[ix]);
-            put_f32le(value+8, spatial_y.rel_min[iy]);
-            put_f32le(value+12, spatial_y.rel_max[iy]);
+            sprawl_bounds sb = {
+                spatial_x.rel_min[ix], spatial_x.rel_max[ix],
+                spatial_y.rel_min[iy], spatial_y.rel_max[iy],
+            };
+            bounds_value_put(value, sb);
 
             entry_count++;
         }
@@ -561,6 +480,54 @@ SprawlResult board_stroke_finish(sprawl_board *b, sprawl_id id, sprawl_dot *dot_
     return doc_stroke_add_dot(b->d, id, dot_out);
 }
 
+SprawlResult board_stroke_get(sprawl_board *b, sprawl_id id, sprawl_stroke_record *rec_out, bool *found_out) {
+    u8 data[STROKE_RECORD_SIZE_BYTES];
+    SprawlResult r = doc_stroke_get(b->d, id, data, found_out);
+    if (r != SprawlResult_OK) return r;
+
+    if (*found_out) {
+        rec_out->anchor.scale_l = (i8)data[SR_OFFSET_SCALEL]; 
+        rec_out->anchor.tile_x.lo = get_u64le(data + SR_OFFSET_TILEX);
+        rec_out->anchor.tile_x.hi = (i64)get_u64le(data + SR_OFFSET_TILEX + 8);
+        rec_out->anchor.tile_y.lo = get_u64le(data + SR_OFFSET_TILEY);
+        rec_out->anchor.tile_y.hi = (i64)get_u64le(data + SR_OFFSET_TILEY + 8);
+        rec_out->color = get_u32le(data + SR_OFFSET_COLOR);
+        rec_out->radius = get_f32le(data + SR_OFFSET_RADIUS);
+        rec_out->bounds = bounds_value_get(data + SR_OFFSET_BOUNDS);
+        rec_out->point_count = get_u32le(data + SR_OFFSET_POINTCOUNT);
+
+        if (!stroke_record_validate(rec_out)) return SprawlResult_Corrupt;
+    }
+
+    return SprawlResult_OK;
+}
+
+SprawlResult board_chunk_get(sprawl_board *b, sprawl_id id, u32 point_count, u32 chunk_index, sprawl_point *points_out, u32 *stored_count_out, bool *found_out) {
+    CHECK(point_count >= 1 && chunk_index < board_chunk_count(point_count));
+    u8 data[CHUNK_SIZE_BYTES];
+    SprawlResult r = doc_points_get(b->d, id, chunk_index, data, found_out);
+    if (r != SprawlResult_OK) return r;
+
+    if (*found_out) {
+        *stored_count_out = board_chunk_points_count(point_count, chunk_index);
+        u32 chunk_tail = *stored_count_out * (u32)sizeof(sprawl_point);
+        for (u32 i = chunk_tail; i < CHUNK_SIZE_BYTES; i++) {
+            if (data[i] != 0) return SprawlResult_Corrupt;
+        }
+
+        for (u32 i = 0; i < *stored_count_out; i++) {
+            u8 *p = data + (i * sizeof(sprawl_point));
+            points_out[i].x = get_f32le(p);
+            points_out[i].y = get_f32le(p + 4);
+            points_out[i].p = get_f32le(p + 8);
+        }
+
+        if (!chunk_validate(point_count, chunk_index, points_out, *stored_count_out)) return SprawlResult_Corrupt;
+    }
+
+    return SprawlResult_OK;
+}
+
 SprawlResult board_draw_init(sprawl_board *b, sprawl_draw_op *op, u64 now_ms, sprawl_anchor anchor, u32 color, f32 radius, const sprawl_point *points, u32 point_count) {
     if (anchor.scale_l < -64 || anchor.scale_l > 64) return SprawlResult_Invalid;
     if (!__builtin_isfinite(radius) || radius < 0.0f) return SprawlResult_Invalid;
@@ -594,10 +561,7 @@ SprawlResult board_draw_init(sprawl_board *b, sprawl_draw_op *op, u64 now_ms, sp
         if (chunk_bounds.max_y > rec_bounds.max_y) rec_bounds.max_y = chunk_bounds.max_y;
     }
 
-    if (!__builtin_isfinite(rec_bounds.min_x) || 
-        !__builtin_isfinite(rec_bounds.max_x) || 
-        !__builtin_isfinite(rec_bounds.min_y) || 
-        !__builtin_isfinite(rec_bounds.max_y)) return SprawlResult_Invalid;
+    if (!bounds_validate(rec_bounds)) return SprawlResult_Invalid;
 
 
     op->state = BoardDrawOpState_Ready;
@@ -644,53 +608,342 @@ SprawlResult board_draw_step(sprawl_board *b, sprawl_draw_op *op) {
     return r;
 }
 
-SprawlResult board_stroke_get(sprawl_board *b, sprawl_id id, sprawl_stroke_record *rec_out, bool *found_out) {
-    u8 data[STROKE_RECORD_SIZE_BYTES];
-    SprawlResult r = doc_stroke_get(b->d, id, data, found_out);
-    if (r != SprawlResult_OK) return r;
+SprawlResult board_view_query_init(sprawl_view_query *q, sprawl_view_bounds view, sprawl_chunk_ref *out, u32 cap) {
+    CHECK(out != NULL && cap > 0);
+    memset(q, 0, sizeof(*q));
+    if (!view_bounds_validate(view)) return SprawlResult_Invalid;
 
-    if (*found_out) {
-        rec_out->anchor.scale_l = (i8)data[SR_OFFSET_SCALEL]; 
-        rec_out->anchor.tile_x.lo = get_u64le(data + SR_OFFSET_TILEX);
-        rec_out->anchor.tile_x.hi = (i64)get_u64le(data + SR_OFFSET_TILEX + 8);
-        rec_out->anchor.tile_y.lo = get_u64le(data + SR_OFFSET_TILEY);
-        rec_out->anchor.tile_y.hi = (i64)get_u64le(data + SR_OFFSET_TILEY + 8);
-        rec_out->color = get_u32le(data + SR_OFFSET_COLOR);
-        rec_out->radius = get_f32le(data + SR_OFFSET_RADIUS);
-        rec_out->bounds.min_x = get_f32le(data + SR_OFFSET_BOUNDS);
-        rec_out->bounds.max_x = get_f32le(data + SR_OFFSET_BOUNDS + 4);
-        rec_out->bounds.min_y = get_f32le(data + SR_OFFSET_BOUNDS + 8);
-        rec_out->bounds.max_y = get_f32le(data + SR_OFFSET_BOUNDS + 12);
-        rec_out->point_count = get_u32le(data + SR_OFFSET_POINTCOUNT);
-
-        if (!stroke_record_validate(rec_out)) return SprawlResult_Corrupt;
-    }
-
+    q->view = view;
+    q->out = out;
+    q->cap = cap;
+    
     return SprawlResult_OK;
 }
 
-SprawlResult board_chunk_get(sprawl_board *b, sprawl_id id, u32 point_count, u32 chunk_index, sprawl_point *points_out, u32 *stored_count_out, bool *found_out) {
-    CHECK(point_count >= 1 && chunk_index < board_chunk_count(point_count));
-    u8 data[CHUNK_SIZE_BYTES];
-    SprawlResult r = doc_points_get(b->d, id, chunk_index, data, found_out);
-    if (r != SprawlResult_OK) return r;
+#define HEAPSORT_CHILDLEFT(i) (2*(i)+1)
+#define HEAPSORT_CHILDRIGHT(i) (2*(i)+2)
+#define HEAPSORT_PARENT(i) (((i)-1)/2)
 
-    if (*found_out) {
-        *stored_count_out = board_chunk_points_count(point_count, chunk_index);
-        u32 chunk_tail = *stored_count_out * (u32)sizeof(sprawl_point);
-        for (u32 i = chunk_tail; i < CHUNK_SIZE_BYTES; i++) {
-            if (data[i] != 0) return SprawlResult_Corrupt;
+static inline int ref_compare(sprawl_chunk_ref a, sprawl_chunk_ref b) {
+    if (a.stroke_id.hlc < b.stroke_id.hlc) return -1;
+    if (a.stroke_id.hlc > b.stroke_id.hlc) return 1;
+    if (a.stroke_id.writer < b.stroke_id.writer) return -1;
+    if (a.stroke_id.writer > b.stroke_id.writer) return 1;
+    if (a.chunk_index < b.chunk_index) return -1;
+    if (a.chunk_index > b.chunk_index) return 1;
+    return 0;
+}
+
+static void ref_sort_siftdown(sprawl_chunk_ref *arr, u32 root, u32 end) {
+    while (HEAPSORT_CHILDLEFT(root) < end) {
+        u32 child = HEAPSORT_CHILDLEFT(root);
+        if (child + 1 < end && ref_compare(arr[child], arr[child+1]) < 0) {
+            child = child + 1;
         }
 
-        for (u32 i = 0; i < *stored_count_out; i++) {
-            u8 *p = data + (i * sizeof(sprawl_point));
-            points_out[i].x = get_f32le(p);
-            points_out[i].y = get_f32le(p + 4);
-            points_out[i].p = get_f32le(p + 8);
-        }
+        if (ref_compare(arr[root], arr[child]) < 0) {
+            sprawl_chunk_ref tmp = arr[root];
+            arr[root] = arr[child];
+            arr[child] = tmp;
+            root = child;
+        } else {
 
-        if (!chunk_validate(point_count, chunk_index, points_out, *stored_count_out)) return SprawlResult_Corrupt;
+            return;   
+        }
+    }
+}
+
+static void ref_sort(sprawl_chunk_ref *arr, u32 count) {
+    if (count <= 1) return;
+    // childLeft(i)  = 2i+1
+    // childRight(i) = 2i+2
+    // parent(i)     = floor((i-1)/2)
+
+    // heapify
+    u32 start = HEAPSORT_PARENT(count-1) + 1;
+
+    while (start > 0) {
+        start--;
+        ref_sort_siftdown(arr, start, count);
     }
 
+    // sort the heap 
+    u32 end = count;
+    while (end > 1) {
+        end--;
+        sprawl_chunk_ref tmp = arr[end];
+        arr[end] = arr[0];
+        arr[0] = tmp;
+        ref_sort_siftdown(arr, 0, end);
+    }
+}
+
+static bool key_increment(u8 *key, u32 size) {
+    bool carry = false;
+    for (u32 i = 0; i < size; i++) {
+        u32 byte = size - 1 - i;
+        carry = key[byte] == 0xFF;
+        key[byte]++;
+        if (!carry) return true;
+    }
+
+    return !carry;
+}
+
+static bool view_reproject(sprawl_view_query *q, spatial_key found, spatial_key *key_out, bool *seek_forward_out) {
+    f64 scale = f64_exp2((i32)q->level);
+
+
+    f64 s_min_x = q->view.min_x * scale;
+    f64 s_max_x = q->view.max_x * scale;
+    f64 s_min_y = q->view.min_y * scale;
+    f64 s_max_y = q->view.max_y * scale;
+
+    // if the scaled view lands outside of the new grid, skip to the next level
+    if ((s_max_x < -0x1p127 || s_min_x >= 0x1p127) ||
+        (s_max_y < -0x1p127 || s_min_y >= 0x1p127)) {
+        if (found.level == 64) {
+            return true;
+        } 
+
+        q->has_level = false;
+        key_out->level = q->level + 1;
+        key_out->cell_y = SPRAWL_TILE_MIN;
+        key_out->cell_x = SPRAWL_TILE_MIN;
+        *seek_forward_out = true;
+        return false;
+    } 
+
+    if (s_min_x < -0x1p127) {
+        q->qx0 = SPRAWL_TILE_MIN;
+        q->q_frac_min_x = 0.0f;
+    } else {
+        f64 frac_min_x_f64;
+        q->qx0 = tile_from_f64(s_min_x, &frac_min_x_f64);
+        q->q_frac_min_x = (f32)frac_min_x_f64 - FLT_EPSILON;
+    }
+
+    if (s_max_x >= 0x1p127) {
+        q->qx1 = SPRAWL_TILE_MAX;
+        q->q_frac_max_x = 1.0f + FLT_EPSILON;
+    } else {
+        f64 frac_max_x_f64;
+        q->qx1 = tile_from_f64(s_max_x, &frac_max_x_f64);
+        q->q_frac_max_x = (f32)frac_max_x_f64 + FLT_EPSILON;
+    }
+
+    if (s_min_y < -0x1p127) {
+        q->qy0 = SPRAWL_TILE_MIN;
+        q->q_frac_min_y = 0.0f;
+    } else {
+        f64 frac_min_y_f64;
+        q->qy0 = tile_from_f64(s_min_y, &frac_min_y_f64);
+        q->q_frac_min_y = (f32)frac_min_y_f64 - FLT_EPSILON;
+    }
+
+    if (s_max_y >= 0x1p127) {
+        q->qy1 = SPRAWL_TILE_MAX;
+        q->q_frac_max_y = 1.0f + FLT_EPSILON;
+    } else {
+        f64 frac_max_y_f64;
+        q->qy1 = tile_from_f64(s_max_y, &frac_max_y_f64);
+        q->q_frac_max_y = (f32)frac_max_y_f64 + FLT_EPSILON;
+    }
+    
+
+    return false;
+}
+
+SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 max_seeks, bool *done_out) {
+    CHECK(max_seeks >= 1);
+    CHECK(q->state == SprawlViewQueryState_Seek || q->state == SprawlViewQueryState_CheckVisible);
+    sprawl_tree *spatial = &b->d->s->trees[BoardTable_Spatial];
+    *done_out = false;
+    bool found_out;
+    u32 seeks = 0;
+    while (seeks < max_seeks) {
+        if (q->state == SprawlViewQueryState_Seek) {
+            if (q->key_exhausted) {
+                *done_out = true;
+                break;
+            }
+            SprawlResult r = doc_op_read_begin(b->d, BoardStep_ViewSeek, RESERVE_SEEK);
+            if (r != SprawlResult_OK) return r;
+
+            // btree_seek
+            u8 found_key[SPATIAL_KEY_SIZE_BYTES];
+            u8 found_value[SPATIAL_VALUE_SIZE_BYTES];
+            r = btree_seek(b->d->s->c, spatial, q->seek_key, found_key, found_value, &found_out); 
+            r = doc_op_end(b->d, r);
+            if (r != SprawlResult_OK) return r;
+            seeks++;
+
+
+            // if we found nothing else, we're done
+            if (!found_out) {
+                *done_out = true;
+                q->key_exhausted = true;
+                break;
+            }
+
+            // decode key and value
+            spatial_key found = spatial_key_get(found_key);
+            sprawl_bounds found_bounds = bounds_value_get(found_value);
+            if (found.level < -193 || found.level > 64) return SprawlResult_Corrupt;
+            if (found.stroke_id.hlc == 0 || found.stroke_id.writer == 0) return SprawlResult_Corrupt;
+            if (!bounds_validate(found_bounds) || 
+                (found_bounds.min_x < -1.5f || found_bounds.min_x > 2.5f) ||
+                (found_bounds.max_x < -1.5f || found_bounds.max_x > 2.5f) ||
+                (found_bounds.min_y < -1.5f || found_bounds.min_y > 2.5f) ||
+                (found_bounds.max_y < -1.5f || found_bounds.max_y > 2.5f)) return SprawlResult_Corrupt;
+            if (memcmp(found_key, q->seek_key, SPATIAL_KEY_SIZE_BYTES) < 0) return SprawlResult_Corrupt;
+
+            spatial_key next_key = {0};
+            bool seek_forward = false;
+            if (!q->has_level || found.level != q->level) {
+                // nothing to be found at the current level; seek to the first level with entries
+                
+                q->has_level = true;
+                q->level = found.level;
+                
+                // re-project the view to the new level 
+                if (view_reproject(q, found, &next_key, &seek_forward)) {
+                    *done_out = true;
+                    q->key_exhausted = true;
+                    break;
+                }
+            }
+
+            if (!seek_forward) {
+                if (tile_compare(found.cell_y, q->qy0) < 0) {
+                    // we are above the view; seek to the top edge
+
+                    next_key.level = q->level;
+                    next_key.cell_y = q->qy0;
+                    next_key.cell_x = q->qx0;
+                    seek_forward = true;
+                } else if (tile_compare(found.cell_y, q->qy1) > 0) {
+                    // we are below the view; seek to the next level (or return)
+
+                    if (q->level == 64) {
+                        *done_out = true;
+                        q->key_exhausted = true;
+                        break;
+                    }
+                    next_key.level = q->level + 1;
+                    next_key.cell_y = SPRAWL_TILE_MIN;
+                    next_key.cell_x = SPRAWL_TILE_MIN;
+                    seek_forward = true;
+                } else if (tile_compare(found.cell_x, q->qx0) < 0) {
+                    // we are to the left of the view; seek to the left edge
+
+                    next_key.level = q->level;
+                    next_key.cell_y = found.cell_y;
+                    next_key.cell_x = q->qx0;
+                    seek_forward = true;
+                } else if (tile_compare(found.cell_x, q->qx1) > 0) {
+                    // we are to the right of the view; either seek to the next 
+                    // level (if we're at the bottom edge), or seek to the left 
+                    // edge of the next row
+
+                    if (tile_eq(found.cell_y, q->qy1)) {
+                        if (q->level == 64) {
+                            *done_out = true;
+                            q->key_exhausted = true;
+                            break;
+                        }
+                        next_key.level = q->level + 1;
+                    next_key.cell_y = SPRAWL_TILE_MIN;
+                    next_key.cell_x = SPRAWL_TILE_MIN;
+                        seek_forward = true;
+                    } else {
+                        next_key.level = q->level;
+
+                        next_key.cell_y = tile_inc(found.cell_y);
+                        next_key.cell_x = q->qx0;
+                        seek_forward = true;
+                    }
+                }
+            }
+
+            if (seek_forward) {
+                spatial_key_put(q->seek_key, next_key);
+                continue;
+            }
+
+            // otherwise, we are inside the view. test dedup and AABB
+            spatial_key_put(q->seek_key, found);
+            q->key_exhausted = !key_increment(q->seek_key, SPATIAL_KEY_SIZE_BYTES);
+
+            bool skip = false;
+            // skip if this is not the top-left cell and the view extends backwards
+            // (we've already scanned the primary cell and this is a duplicate)
+            if ((found_bounds.min_x < 0.0f && tile_compare(found.cell_x, q->qx0) > 0) ||
+                (found_bounds.min_y < 0.0f && tile_compare(found.cell_y, q->qy0) > 0)) {
+                skip = true;
+            } 
+
+            if (!skip) {
+                // AABB test (do the bounding boxes intersect)
+                if ((tile_compare(found.cell_y, q->qy0) == 0 && found_bounds.max_y < q->q_frac_min_y) ||
+                    (tile_compare(found.cell_y, q->qy1) == 0 && found_bounds.min_y > q->q_frac_max_y) ||
+                    (tile_compare(found.cell_x, q->qx0) == 0 && found_bounds.max_x < q->q_frac_min_x) ||
+                    (tile_compare(found.cell_x, q->qx1) == 0 && found_bounds.min_x > q->q_frac_max_x)) {
+                    skip = true;
+                }
+            }
+
+            if (skip) {
+                if (q->key_exhausted) {
+                    *done_out = true;
+                    break;
+                }
+                continue;
+            }
+
+            q->cand_id = found.stroke_id;
+            q->cand_chunk = found.chunk_index;
+            q->state = SprawlViewQueryState_CheckVisible;
+        } 
+        if (q->state == SprawlViewQueryState_CheckVisible) {
+            bool visible_out; 
+            if (q->has_vis_cache && q->vis_id.hlc == q->cand_id.hlc && q->vis_id.writer == q->cand_id.writer) {
+                visible_out = q->vis_val;
+            } else {
+                q->has_vis_cache = false;
+                SprawlResult r = doc_stroke_visible(b->d, q->cand_id, &visible_out);
+                if (r != SprawlResult_OK) return r;
+                q->has_vis_cache = true;
+                q->vis_id = q->cand_id;
+                q->vis_val = visible_out;
+            }
+
+            if (visible_out) {
+                if (q->count == q->cap) {
+                    q->incomplete = true;
+                    *done_out = true;
+                    break;
+                }
+
+                q->out[q->count++] = (sprawl_chunk_ref){
+                    .stroke_id = q->cand_id,
+                    .chunk_index = q->cand_chunk,
+                };
+            }
+
+            q->state = SprawlViewQueryState_Seek;
+            if (q->key_exhausted) {
+                *done_out = true;
+                break;
+            }
+        }
+    }
+
+    if (*done_out) {
+        q->state = SprawlViewQueryState_Done;
+        ref_sort(q->out, q->count);
+        return SprawlResult_OK;
+    }
+ 
     return SprawlResult_OK;
 }
