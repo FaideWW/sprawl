@@ -24,7 +24,7 @@ static inline f64 f64_exp2(i32 exp) {
     return f64_from_u64(scale_bits);
 }
 
-// compute the largest k such that 2^k < x
+// compute the largest k such that 2^k <= x
 static inline i32 f64_floor_log2(f64 x) {
     CHECK(__builtin_isfinite(x) && x >= 0x1p-1022);
     
@@ -34,7 +34,7 @@ static inline i32 f64_floor_log2(f64 x) {
     return exp;
 }
 
-// compute the smallest k such that 2^k > x
+// compute the smallest k such that 2^k >= x
 static inline i32 f64_ceil_log2(f64 x) {
     CHECK(__builtin_isfinite(x) && x >= 0x1p-1022);
 
@@ -60,6 +60,15 @@ static inline i192 i192_add(i192 a, i192 b) {
     return out;
 }
 
+static inline i192 i192_from_i64(i64 x) {
+    i192 w;
+    u64 sign = x < 0 ? UINT64_MAX : 0;
+    w.w[0] = (u64)x;
+    w.w[1] = sign;
+    w.w[2] = sign;
+    return w;
+}
+
 // convert v into an i192, writing the fractional component to frac_out
 static inline i192 i192_from_f64(f64 v, f64 *frac_out) {
     CHECK(v >= -0x1p191 && v < 0x1p191);
@@ -68,10 +77,7 @@ static inline i192 i192_from_f64(f64 v, f64 *frac_out) {
     if (__builtin_fabs(v) < 0x1p52) {
         i64 fl = (i64)v;
         if ((f64)fl > v) fl--;
-        u64 sign = fl < 0 ? UINT64_MAX : 0;
-        w.w[0] = (u64)fl;
-        w.w[1] = sign;
-        w.w[2] = sign;
+        w = i192_from_i64(fl);
         *frac_out = (f64)(v - (f64)fl);
     } else {
         u64 bits = u64_from_f64(v);
@@ -144,14 +150,6 @@ static inline i192 i192_from_tile(sprawl_tile tile) {
     return tile192;
 }
 
-static inline sprawl_tile i192_to_tile(i192 w) {
-    CHECK(i192_fits_i128(w));
-    return (sprawl_tile){ 
-        .lo = w.w[0],
-        .hi = (i64)w.w[1],
-    };
-}
-
 // compute ((s - floor(s / 2^k) * 2^k) + frac) / 2^k,
 // the fractional component of a mapping into 2^(-k) space.
 static inline f64 i192_rem_div_2k(i192 s, u32 k, f64 s_frac) {
@@ -186,11 +184,26 @@ static inline f64 i192_rem_div_2k(i192 s, u32 k, f64 s_frac) {
     return num * scale;
 }
 
+static inline sprawl_tile tile_from_i192(i192 w) {
+    CHECK(i192_fits_i128(w));
+    return (sprawl_tile){ 
+        .lo = w.w[0],
+        .hi = (i64)w.w[1],
+    };
+}
+
 // converts an f64 into an i128 (sprawl_tile) and its fractional component
 static inline sprawl_tile tile_from_f64(f64 s, f64 *frac_out) {
     CHECK(s >= -0x1p127 && s < 0x1p127);
     i192 w = i192_from_f64(s, frac_out);
-    return i192_to_tile(w);
+    return tile_from_i192(w);
+}
+
+static inline sprawl_tile tile_from_i64(i64 s) {
+    if (s < 0) {
+        return (sprawl_tile){ .hi = -1, .lo = (u64)s };
+    }
+    return (sprawl_tile){ .hi = 0, .lo = (u64)s };
 }
 
 static inline int tile_compare(sprawl_tile a, sprawl_tile b) {

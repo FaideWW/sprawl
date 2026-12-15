@@ -251,14 +251,14 @@ static bool chunk_validate(u32 point_count, u32 chunk_index, const sprawl_point 
     return true;
 }
 
-static void bounds_value_put(u8 out[SPATIAL_VALUE_SIZE_BYTES], sprawl_bounds v) {
+void board_spatial_value_put(u8 out[SPATIAL_VALUE_SIZE_BYTES], sprawl_bounds v) {
     put_f32le(out, v.min_x);
     put_f32le(out+4, v.max_x);
     put_f32le(out+8, v.min_y);
     put_f32le(out+12, v.max_y);
 }
 
-static sprawl_bounds bounds_value_get(const u8 value_bytes[SPATIAL_VALUE_SIZE_BYTES]) {
+sprawl_bounds board_spatial_value_get(const u8 value_bytes[SPATIAL_VALUE_SIZE_BYTES]) {
     sprawl_bounds bounds;
     bounds.min_x = get_f32le(value_bytes);
     bounds.max_x = get_f32le(value_bytes+4);
@@ -281,7 +281,7 @@ SprawlResult board_stroke_begin(sprawl_board *b, sprawl_id id, const sprawl_stro
     put_u64le(data + SR_OFFSET_TILEY + 8, (u64)rec->anchor.tile_y.hi);
     put_u32le(data + SR_OFFSET_COLOR, rec->color);
     put_f32le(data + SR_OFFSET_RADIUS, rec->radius);
-    bounds_value_put(data + SR_OFFSET_BOUNDS, rec->bounds);
+    board_spatial_value_put(data + SR_OFFSET_BOUNDS, rec->bounds);
     put_u32le(data + SR_OFFSET_POINTCOUNT, rec->point_count);
 
     return doc_stroke_create(b->d, id, data);
@@ -364,15 +364,7 @@ static bool spatial_axis(sprawl_tile tile, f32 min_v, f32 max_v, u32 k, sprawl_s
     return true;
 }
 
-typedef struct {
-    i16 level; 
-    sprawl_tile cell_y; 
-    sprawl_tile cell_x; 
-    sprawl_id stroke_id; 
-    u32 chunk_index;
-} spatial_key;
-
-static void spatial_key_put(u8 out[SPATIAL_KEY_SIZE_BYTES], spatial_key key) {
+void board_spatial_key_put(u8 out[SPATIAL_KEY_SIZE_BYTES], sprawl_spatial_key key) {
     put_u16be(out, (u16)key.level ^ 0x8000u);
     put_u64be(out + SPK_OFFSET_CELLY, (u64)key.cell_y.hi ^ U64_SIGNBIAS);
     put_u64be(out + SPK_OFFSET_CELLY + 8, key.cell_y.lo);
@@ -382,8 +374,8 @@ static void spatial_key_put(u8 out[SPATIAL_KEY_SIZE_BYTES], spatial_key key) {
     put_u32be(out + SPK_OFFSET_CHUNKIDX, key.chunk_index);
 }
 
-static spatial_key spatial_key_get(const u8 key_bytes[SPATIAL_KEY_SIZE_BYTES]) {
-    spatial_key key;
+sprawl_spatial_key board_spatial_key_get(const u8 key_bytes[SPATIAL_KEY_SIZE_BYTES]) {
+    sprawl_spatial_key key;
     key.level = (i16)(get_u16be(key_bytes) ^ 0x8000u);
     key.cell_y.hi = (i64)(get_u64be(key_bytes + SPK_OFFSET_CELLY) ^ U64_SIGNBIAS);
     key.cell_y.lo = get_u64be(key_bytes + SPK_OFFSET_CELLY + 8);
@@ -424,20 +416,20 @@ SprawlResult board_stroke_chunk(sprawl_board *b, sprawl_id id, const sprawl_stro
             u8 *key = spatial_keys + (entry_count * SPATIAL_KEY_SIZE_BYTES);
             u8 *value = spatial_values + (entry_count * SPATIAL_VALUE_SIZE_BYTES);
 
-            spatial_key sk = {
+            sprawl_spatial_key sk = {
                 level, 
                 spatial_y.cells[iy], 
                 spatial_x.cells[ix], 
                 id, 
                 chunk_index,
             };
-            spatial_key_put(key, sk);
+            board_spatial_key_put(key, sk);
 
             sprawl_bounds sb = {
                 spatial_x.rel_min[ix], spatial_x.rel_max[ix],
                 spatial_y.rel_min[iy], spatial_y.rel_max[iy],
             };
-            bounds_value_put(value, sb);
+            board_spatial_value_put(value, sb);
 
             entry_count++;
         }
@@ -493,7 +485,7 @@ SprawlResult board_stroke_get(sprawl_board *b, sprawl_id id, sprawl_stroke_recor
         rec_out->anchor.tile_y.hi = (i64)get_u64le(data + SR_OFFSET_TILEY + 8);
         rec_out->color = get_u32le(data + SR_OFFSET_COLOR);
         rec_out->radius = get_f32le(data + SR_OFFSET_RADIUS);
-        rec_out->bounds = bounds_value_get(data + SR_OFFSET_BOUNDS);
+        rec_out->bounds = board_spatial_value_get(data + SR_OFFSET_BOUNDS);
         rec_out->point_count = get_u32le(data + SR_OFFSET_POINTCOUNT);
 
         if (!stroke_record_validate(rec_out)) return SprawlResult_Corrupt;
@@ -690,7 +682,7 @@ static bool key_increment(u8 *key, u32 size) {
     return !carry;
 }
 
-static bool view_reproject(sprawl_view_query *q, spatial_key found, spatial_key *key_out, bool *seek_forward_out) {
+static bool view_reproject(sprawl_view_query *q, sprawl_spatial_key found, sprawl_spatial_key *key_out, bool *seek_forward_out) {
     f64 scale = f64_exp2((i32)q->level);
 
 
@@ -787,8 +779,8 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
             }
 
             // decode key and value
-            spatial_key found = spatial_key_get(found_key);
-            sprawl_bounds found_bounds = bounds_value_get(found_value);
+            sprawl_spatial_key found = board_spatial_key_get(found_key);
+            sprawl_bounds found_bounds = board_spatial_value_get(found_value);
             if (found.level < -193 || found.level > 64) return SprawlResult_Corrupt;
             if (found.stroke_id.hlc == 0 || found.stroke_id.writer == 0) return SprawlResult_Corrupt;
             if (!bounds_validate(found_bounds) || 
@@ -798,7 +790,7 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
                 (found_bounds.max_y < -1.5f || found_bounds.max_y > 2.5f)) return SprawlResult_Corrupt;
             if (memcmp(found_key, q->seek_key, SPATIAL_KEY_SIZE_BYTES) < 0) return SprawlResult_Corrupt;
 
-            spatial_key next_key = {0};
+            sprawl_spatial_key next_key = {0};
             bool seek_forward = false;
             if (!q->has_level || found.level != q->level) {
                 // nothing to be found at the current level; seek to the first level with entries
@@ -867,12 +859,12 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
             }
 
             if (seek_forward) {
-                spatial_key_put(q->seek_key, next_key);
+                board_spatial_key_put(q->seek_key, next_key);
                 continue;
             }
 
             // otherwise, we are inside the view. test dedup and AABB
-            spatial_key_put(q->seek_key, found);
+            board_spatial_key_put(q->seek_key, found);
             q->key_exhausted = !key_increment(q->seek_key, SPATIAL_KEY_SIZE_BYTES);
 
             bool skip = false;
