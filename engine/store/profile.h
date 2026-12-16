@@ -9,12 +9,14 @@
 #   define BOARD_CACHE_SLOTS 142
 #   define CHUNK_POINTS_MAX 14
 #   define CHUNK_SIZE_BYTES (CHUNK_POINTS_MAX * 12)
+#   define SCRATCH_CACHE_SLOTS 32
 #elif defined(SPRAWL_PROFILE_BROWSER)
 #   define PAGE_SIZE_BYTES KB(16)
 #   define DOC_CACHE_SLOTS 4096         // 64MB
 #   define BOARD_CACHE_SLOTS 4096
 #   define CHUNK_POINTS_MAX 64
 #   define CHUNK_SIZE_BYTES (CHUNK_POINTS_MAX * 12)         
+#   define SCRATCH_CACHE_SLOTS 256
 #else 
 #   error "SPRAWL_PROFILE_ not defined"
 #endif

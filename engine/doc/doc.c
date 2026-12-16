@@ -122,7 +122,7 @@ SprawlResult doc_stroke_create(sprawl_doc *d, sprawl_id id, const u8 *record) {
     u8 k[DOC_ID_SIZE];
     doc_id_key_put(k, id);
 
-    u32 total_reserve = 2 * RESERVE_ADD;
+    u32 total_reserve = 2 * RESERVE_PUT;
     
     SprawlResult r = doc_op_begin(d, DocStep_StrokeCreate, total_reserve);
     if (r == SprawlResult_OK) {
@@ -139,7 +139,7 @@ SprawlResult doc_stroke_create(sprawl_doc *d, sprawl_id id, const u8 *record) {
 }
 
 SprawlResult doc_points_put(sprawl_doc *d, sprawl_id id, u32 index, const u8 *chunk) {
-    u32 total_reserve = RESERVE_ADD;
+    u32 total_reserve = RESERVE_PUT;
     SprawlResult r = doc_op_begin(d, DocStep_PointsPut, total_reserve);
     if (r == SprawlResult_OK) {
         r = result_fold(r, freelist_prepare(&d->s->f, total_reserve));

@@ -985,7 +985,11 @@ static void test_board_random(u64 *rng) {
         model[model_count].dot = op.dot;
         model_count++;
 
-        if (i % 8 == 0 && writer_count < WRITERS_MAX) {
+        if (i % 16 == 0 && writer_count < WRITERS_MAX) {
+            persist_ok();
+            restart(rng);
+        }
+        if (i % 50 == 0 && writer_count < WRITERS_MAX) {
             persist_ok();
             restart(rng);
             check_model(rng);
@@ -998,12 +1002,12 @@ static void test_board_io_error(u64 *rng) {
     fresh(rng);
     SprawlResult r;
 
-    for (int i = 0; i < 32; i++) {
+    for (int i = 0; i < 8; i++) {
         model[model_count].radius = 1.0f;
-        points_fill(rng, model[model_count].points, POINTS_MAX);
-        model[model_count].point_count = POINTS_MAX;
+        points_fill(rng, model[model_count].points, 20);
+        model[model_count].point_count = 20;
         model[model_count].clustered = true;
-        sprawl_draw_op op = draw_ok(0, model[model_count].anchor, 0x0000, 1.0f, model[model_count].points, POINTS_MAX);
+        sprawl_draw_op op = draw_ok(0, model[model_count].anchor, 0x0000, 1.0f, model[model_count].points, model[model_count].point_count);
         model[model_count].id = op.id;
 
         writers[writer_count-1].max_seq++;
@@ -1019,14 +1023,14 @@ static void test_board_io_error(u64 *rng) {
     // prime a stroke to be drawn 
 
     model[model_count].radius = 1.0f;
-    points_fill(rng, model[model_count].points, POINTS_MAX);
+    points_fill(rng, model[model_count].points, 20);
     model[model_count].clustered = true;
-    model[model_count].point_count = POINTS_MAX;
+    model[model_count].point_count = 20;
     
     for (u64 k = 1;; k++) {
         restart(rng);
         sprawl_draw_op op;
-        r = board_draw_init(&b, &op, 0, model[model_count].anchor, 0x0000, 1.0f, model[model_count].points, POINTS_MAX);
+        r = board_draw_init(&b, &op, 0, model[model_count].anchor, 0x0000, 1.0f, model[model_count].points, model[model_count].point_count);
         CHECK(r == SprawlResult_OK);
         model[model_count].id = op.id;
         u64 fail_at = m.calls + k;

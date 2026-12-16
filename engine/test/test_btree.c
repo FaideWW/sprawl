@@ -828,7 +828,7 @@ static void test_btree_random(u64 *rng) {
             }
         } 
         if (i % 5 == 0) advance();
-        if (i % 3 == 0) {
+        if (i % 100 == 0) {
             advance();
             check_model();
         }

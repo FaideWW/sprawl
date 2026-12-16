@@ -15,6 +15,11 @@ _Static_assert((PAGE_SIZE_BYTES - PAGE_HEADER_SIZE_BYTES) / (KEY_SIZE_MAX + 8) >
 _Static_assert((PAGE_SIZE_BYTES - PAGE_HEADER_SIZE_BYTES) / (KEY_SIZE_MAX + VALUE_SIZE_MAX) >= 2,
                "leaf must hold 2 entries at maximum sizes");
 
+#define RESERVE_PUT ((2*TREE_HEIGHT_MAX)+1)
+#define RESERVE_SEEK (2*TREE_HEIGHT_MAX)
+#define RESERVE_GET TREE_HEIGHT_MAX
+#define RESERVE_DELETE TREE_HEIGHT_MAX
+
 typedef struct {
     u8 id;
     u16 key_size;

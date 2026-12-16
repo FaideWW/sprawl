@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stdio.h> // IWYU pragma: export
 #include <time.h>
-#include "bytes.h"
+#include "sprawl_types.h"
 
 void test_page(void);
 void test_mem_io(u64 seed);
@@ -16,6 +16,7 @@ void test_store(u64 seed);
 
 void test_doc(u64 seed);
 void test_board(u64 seed);
+void test_scratch(u64 seed);
 
 static f64 now_s(void) {
     struct timespec ts;

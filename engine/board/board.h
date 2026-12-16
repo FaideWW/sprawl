@@ -60,7 +60,7 @@ _Static_assert(BOARD_TABLE_COUNT <= STORE_TABLES_MAX, "store table count must ho
 
 #define SPATIAL_KEY_SIZE_BYTES 54 
 #define SPATIAL_VALUE_SIZE_BYTES 16
-#define RESERVE_STROKE_CHUNK (5 * RESERVE_ADD)
+#define RESERVE_STROKE_CHUNK (5 * RESERVE_PUT)
 #define BOARD_OP_SLOTS_MAX (RESERVE_STROKE_CHUNK + FL_RESERVE(RESERVE_STROKE_CHUNK))
 _Static_assert(BOARD_OP_SLOTS_MAX <= BOARD_CACHE_SLOTS, "cache must hold a worst-case spatial index insert (4 BoardTable_Spatial + 1 DocTable_Points)");
 

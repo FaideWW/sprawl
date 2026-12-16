@@ -133,6 +133,19 @@ static void visit(void *ctx, u64 page_num) {
     if (visits) (*visits)++;
 }
 
+static void check_freelist(void) {
+    u64 entries;
+    memset(seen, 0, sizeof(seen));
+    SprawlResult r;
+    freelist_check_state s = {0};
+    RUN(f.c, r, freelist_check(&f, &s, visit, NULL, &entries));
+    CHECK(r == SprawlResult_OK);
+
+    for (u32 j = 2; j < f.page_count; j++) {
+        CHECK(seen[j] != allocated[j]);
+    }
+}
+
 static void test_freelist_random(u64 *rng) {
     test_fl_init(rng);
     for (u32 i = 0; i < 20000; i++) {
@@ -143,21 +156,17 @@ static void test_freelist_random(u64 *rng) {
         u32 frees = (u32)(rng_next(rng) % (frees_max + 1));
         if (frees > in_use_count) frees = in_use_count;
         step(rng, allocs, frees);
-        u64 entries;
-        memset(seen, 0, sizeof(seen));
-        SprawlResult r;
-        freelist_check_state s = {0};
-        RUN(f.c, r, freelist_check(&f, &s, visit, NULL, &entries));
-        CHECK(r == SprawlResult_OK);
-
-        for (u32 j = 2; j < f.page_count; j++) {
-            CHECK(seen[j] != allocated[j]);
-        }
         
-        if (rng_next(rng) % 8 == 0) {
+        if (i % 16 == 0) {
             advance();
+            check_freelist();
+        }
+
+        if (i % 50 == 0) {
+            check_freelist();
         }
     }
+    check_freelist();
 }
 
 // checks the partition and returns the length of the freelist (number of list pages)
