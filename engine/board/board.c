@@ -4,6 +4,7 @@
 #include "doc.h"
 #include "profile.h"
 #include "result.h"
+#include "scratch.h"
 #include "sprawl_types.h"
 #include "store.h"
 #include "tile_math.h"
@@ -27,8 +28,16 @@ void board_tables(sprawl_table tables[BOARD_TABLE_COUNT]) {
     tables[BoardTable_Spatial].value_size = SPATIAL_VALUE_SIZE_BYTES;
 }
 
-void board_init(sprawl_board *b, sprawl_doc *doc) {
+void board_scratch_tables(sprawl_table tables[SCRATCH_TABLE_COUNT]) {
+    tables[ScratchTable_GestureChunks].id = ScratchTable_GestureChunks + 1;
+    tables[ScratchTable_GestureChunks].key_size = GESTURE_CHUNK_KEY_SIZE_BYTES;
+    tables[ScratchTable_GestureChunks].value_size = CHUNK_SIZE_BYTES;
+
+}
+
+void board_init(sprawl_board *b, sprawl_doc *doc, sprawl_scratch *scratch) {
     b->d = doc;
+    b->sc = scratch;
 }
 
 u32 board_chunk_count(u32 point_count) {
@@ -520,6 +529,15 @@ SprawlResult board_chunk_get(sprawl_board *b, sprawl_id id, u32 point_count, u32
     return SprawlResult_OK;
 }
 
+static sprawl_bounds bounds_merge(sprawl_bounds a, sprawl_bounds b) {
+    return (sprawl_bounds){
+        .min_x = (a.min_x > b.min_x) ? b.min_x : a.min_x,
+        .max_x = (a.max_x < b.max_x) ? b.max_x : a.max_x,
+        .min_y = (a.min_y > b.min_y) ? b.min_y : a.min_y,
+        .max_y = (a.max_y < b.max_y) ? b.max_y : a.max_y,
+    };
+}
+
 SprawlResult board_draw_init(sprawl_board *b, sprawl_draw_op *op, u64 now_ms, sprawl_anchor anchor, u32 color, f32 radius, const sprawl_point *points, u32 point_count) {
     if (anchor.scale_l < -64 || anchor.scale_l > 64) return SprawlResult_Invalid;
     if (!__builtin_isfinite(radius) || radius < 0.0f) return SprawlResult_Invalid;
@@ -546,11 +564,8 @@ SprawlResult board_draw_init(sprawl_board *b, sprawl_draw_op *op, u64 now_ms, sp
         u32 k = chunk_bounds_k(chunk_bounds);
         if (!spatial_axis(anchor.tile_x, chunk_bounds.min_x, chunk_bounds.max_x, k, &axis)) return SprawlResult_Invalid;
         if (!spatial_axis(anchor.tile_y, chunk_bounds.min_y, chunk_bounds.max_y, k, &axis)) return SprawlResult_Invalid;
-        
-        if (chunk_bounds.min_x < rec_bounds.min_x) rec_bounds.min_x = chunk_bounds.min_x;
-        if (chunk_bounds.max_x > rec_bounds.max_x) rec_bounds.max_x = chunk_bounds.max_x;
-        if (chunk_bounds.min_y < rec_bounds.min_y) rec_bounds.min_y = chunk_bounds.min_y;
-        if (chunk_bounds.max_y > rec_bounds.max_y) rec_bounds.max_y = chunk_bounds.max_y;
+       
+        rec_bounds = bounds_merge(rec_bounds, chunk_bounds);
     }
 
     if (!bounds_validate(rec_bounds)) return SprawlResult_Invalid;
@@ -937,5 +952,390 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
         return SprawlResult_OK;
     }
  
+    return SprawlResult_OK;
+}
+
+static bool camera_validate(const sprawl_camera camera) {
+    if (!__builtin_isfinite(camera.center_x) || !__builtin_isfinite(camera.center_y)) return false;
+    if (!__builtin_isfinite(camera.zoom) || camera.zoom <= 0.0) return false;
+    i32 scale_l = f64_floor_log2(camera.zoom);
+    if (scale_l < -64 || scale_l > 64) return false;
+    if (!__builtin_isfinite(camera.width_px) || camera.width_px <= 0) return false;
+    if (!__builtin_isfinite(camera.height_px) || camera.height_px <= 0) return false;
+    f64 scaled_center_x = camera.center_x * f64_exp2(scale_l);
+    f64 scaled_center_y = camera.center_y * f64_exp2(scale_l);
+    if (scaled_center_x < -0x1p127 || scaled_center_x >= 0x1p127) return false;
+    if (scaled_center_y < -0x1p127 || scaled_center_y >= 0x1p127) return false;
+    return true;
+}
+
+SprawlResult board_draw_gesture_begin(sprawl_board *b, sprawl_draw_gesture *g, u64 now_ms, sprawl_camera camera, u32 color, f32 radius_px) {
+    CHECK(b->sc != NULL);
+    if (!camera_validate(camera)) return SprawlResult_Invalid;
+    if (!__builtin_isfinite(radius_px) || radius_px < 0) return SprawlResult_Invalid;
+
+    memset(g, 0, sizeof(*g));
+    g->id = doc_id_issue(b->d, now_ms);
+
+    g->anchor.scale_l = (i8)f64_floor_log2(camera.zoom);
+    g->center_x = tile_from_f64(camera.center_x * f64_exp2(g->anchor.scale_l), &g->center_fx);
+    g->center_y = tile_from_f64(camera.center_y * f64_exp2(g->anchor.scale_l), &g->center_fy);
+    g->half_w_px = camera.width_px / 2;
+    g->half_h_px = camera.height_px / 2;
+    f64 q = camera.zoom * f64_exp2(-g->anchor.scale_l);
+    g->inv_q = 1.0 / q;
+
+    g->radius = radius_px / (f32)q;
+    g->color = color;
+    g->min_dist = 2.0f / (f32)q;
+    g->bounds = (sprawl_bounds){ FLT_MAX, -FLT_MAX, FLT_MAX, -FLT_MAX };
+
+    g->state = GestureState_Drawing;
+    return SprawlResult_OK;
+}
+
+static void chunk_put(u8 out[CHUNK_SIZE_BYTES], const sprawl_point chunk[CHUNK_POINTS_MAX]) {
+    for (u32 j = 0; j < CHUNK_POINTS_MAX; j++) {
+        u8 *p = out + j * sizeof(sprawl_point);
+        put_f32le(p, chunk[j].x);
+        put_f32le(p + 4, chunk[j].y);
+        put_f32le(p + 8, chunk[j].p);
+    }
+}
+
+static void chunk_get(const u8 bytes[CHUNK_SIZE_BYTES], sprawl_point chunk_out[CHUNK_POINTS_MAX]) {
+    for (u32 j = 0; j < CHUNK_POINTS_MAX; j++) {
+        const u8 *p = bytes + j * sizeof(sprawl_point);
+        chunk_out[j].x = get_f32le(p);
+        chunk_out[j].y = get_f32le(p + 4);
+        chunk_out[j].p = get_f32le(p + 8);
+    }
+}
+
+static SprawlResult gesture_accept_point(sprawl_board *b, sprawl_draw_gesture *g, sprawl_point point) {
+    if (g->point_count == 0) {
+        // ghost point
+        g->tail[0] = point;
+        g->tail[1] = point;
+        g->point_count++;
+        g->tail_len = 2;
+    } else if (g->tail_len + 1 < CHUNK_POINTS_MAX) {
+        // regular point
+        g->tail[g->tail_len++] = point;
+        g->point_count++;
+        g->has_pending = false;
+    } else {
+        // we've filled a chunk: push it into scratch and drain the tail buffer
+        sprawl_point chunk[CHUNK_POINTS_MAX]; 
+        memcpy(chunk, g->tail, g->tail_len * sizeof(sprawl_point));
+
+        // write the last point
+        chunk[g->tail_len] = point;
+
+        sprawl_bounds chunk_bounds;
+        if (!board_chunk_bounds(chunk, CHUNK_POINTS_MAX, g->radius, &chunk_bounds)) return SprawlResult_Invalid;
+        u32 k = chunk_bounds_k(chunk_bounds);
+        sprawl_spatial_axis spatial_x, spatial_y;
+        if (!spatial_axis(g->anchor.tile_x, chunk_bounds.min_x, chunk_bounds.max_x, k, &spatial_x)) return SprawlResult_Invalid;
+        if (!spatial_axis(g->anchor.tile_y, chunk_bounds.min_y, chunk_bounds.max_y, k, &spatial_y)) return SprawlResult_Invalid;
+
+        u8 key[GESTURE_CHUNK_KEY_SIZE_BYTES];
+        doc_id_key_put(key, g->id);
+        put_u32be(key + DOC_ID_SIZE, g->sealed_chunks);
+        u8 chunk_bytes[CHUNK_SIZE_BYTES] = {0};
+        chunk_put(chunk_bytes, chunk);
+        SprawlResult r = scratch_put(b->sc, ScratchTable_GestureChunks, key, chunk_bytes);
+        if (r != SprawlResult_OK) return r;
+
+        g->bounds = bounds_merge(g->bounds, chunk_bounds);
+
+        // keep the previous chunk's control points to start the next chunk
+        g->tail[0] = chunk[CHUNK_POINTS_MAX - 3];
+        g->tail[1] = chunk[CHUNK_POINTS_MAX - 2];
+        g->tail[2] = chunk[CHUNK_POINTS_MAX - 1];
+        g->tail_len = 3;
+
+        g->point_count++;
+        g->sealed_chunks++;
+        g->has_pending = false;
+    }
+
+    return SprawlResult_OK;
+}
+
+SprawlResult board_draw_gesture_append(sprawl_board *b, sprawl_draw_gesture *g, const sprawl_point *samples, u32 sample_count, u32 *consumed_out) {
+    CHECK(b->sc != NULL && g->state == GestureState_Drawing);
+    *consumed_out = 0;
+
+    if (sample_count > 0 && samples == NULL) return SprawlResult_Invalid;
+
+    for (u32 i = 0; i < sample_count; i++) {
+        sprawl_point point;
+        if (!__builtin_isfinite(samples[i].x) || !__builtin_isfinite(samples[i].y) || !__builtin_isfinite(samples[i].p)) return SprawlResult_Invalid;
+        if (samples[i].p < 0.0 || samples[i].p > 1.0) return SprawlResult_Invalid;
+        if (g->point_count == 0) {
+            g->p0_px_x = (f64)samples[i].x;
+            g->p0_px_y = (f64)samples[i].y;
+
+            // compute the anchor and translate the first point into anchor-space
+            f64 offset0_x = g->center_fx + (g->p0_px_x - g->half_w_px) * g->inv_q;
+            f64 offset0_y = g->center_fy + (g->p0_px_y - g->half_h_px) * g->inv_q;
+
+            if (!__builtin_isfinite(offset0_x) || !__builtin_isfinite(offset0_y)) return SprawlResult_Invalid;
+            if (offset0_x < -0x1p127 || offset0_x >= 0x1p127) return SprawlResult_Invalid;
+            if (offset0_y < -0x1p127 || offset0_y >= 0x1p127) return SprawlResult_Invalid;
+
+            sprawl_tile offset0_tile_x = tile_from_f64(offset0_x, &g->p0_frac_x);
+            sprawl_tile offset0_tile_y = tile_from_f64(offset0_y, &g->p0_frac_y);
+
+            // promote to i192 so we can catch overflow errors
+            i192 center_i192_x = i192_from_tile(g->center_x);
+            i192 center_i192_y = i192_from_tile(g->center_y);
+            i192 offset0_i192_y = i192_from_tile(offset0_tile_y);
+            i192 offset0_i192_x = i192_from_tile(offset0_tile_x);
+
+            i192 anchor_i192_x = i192_add(center_i192_x, offset0_i192_x);
+            i192 anchor_i192_y = i192_add(center_i192_y, offset0_i192_y);
+
+            if (!i192_fits_i128(anchor_i192_x) || !i192_fits_i128(anchor_i192_y)) return SprawlResult_Invalid;
+            g->anchor.tile_x = tile_from_i192(anchor_i192_x);
+            g->anchor.tile_y = tile_from_i192(anchor_i192_y);
+
+            point.x = (f32)g->p0_frac_x;
+            point.y = (f32)g->p0_frac_y;
+            point.p = samples[i].p;
+        } else {
+            f32 p_x = (f32)(g->p0_frac_x + ((f64)samples[i].x - (f64)g->p0_px_x) * g->inv_q);
+            f32 p_y = (f32)(g->p0_frac_y + ((f64)samples[i].y - (f64)g->p0_px_y) * g->inv_q);
+
+            point.x = p_x;
+            point.y = p_y;
+            point.p = samples[i].p;
+
+            if (!point_validate(point)) return SprawlResult_Invalid;
+          
+            // prevent small motions from flooding the buffer
+            sprawl_point tail = g->tail[g->tail_len-1];
+            f32 dist_to_tail_sq = (p_x-tail.x)*(p_x-tail.x) + (p_y-tail.y)*(p_y-tail.y);
+            if (dist_to_tail_sq < g->min_dist*g->min_dist) {
+                g->pending = point;
+                g->has_pending = true;
+                (*consumed_out)++;
+                continue;
+            }
+        }
+
+        SprawlResult r = gesture_accept_point(b, g, point);
+        if (r != SprawlResult_OK) return r;
+        (*consumed_out)++;
+    }
+    return SprawlResult_OK;
+}
+
+bool board_draw_gesture_visible(const sprawl_draw_gesture *g, u32 *point_count_out, u32 *chunk_count_out) {
+    if (g->state < GestureState_Drawing || g->state > GestureState_Finish) return false;
+    u32 preview_point_count =  g->point_count + (g->has_pending ? 1 : 0);
+    if (preview_point_count == 0) return false;
+    *point_count_out = preview_point_count;
+    *chunk_count_out = board_chunk_count(preview_point_count);
+    return true;
+}
+
+SprawlResult board_draw_gesture_chunk_get(sprawl_board *b, const sprawl_draw_gesture *g, u32 chunk_index, sprawl_point points_out[CHUNK_POINTS_MAX], u32 *stored_count_out) {
+    CHECK(b->sc != NULL);
+    u32 preview_points_count, chunk_count;
+    CHECK(board_draw_gesture_visible(g, &preview_points_count, &chunk_count));
+    CHECK(chunk_index < chunk_count);
+    SprawlResult r = SprawlResult_OK;
+    if (chunk_index < g->sealed_chunks) {
+        u8 key[GESTURE_CHUNK_KEY_SIZE_BYTES];
+        u8 value[CHUNK_SIZE_BYTES];
+        doc_id_key_put(key, g->id);
+        put_u32be(key + DOC_ID_SIZE, chunk_index);
+        bool found;
+        r = scratch_get(b->sc, ScratchTable_GestureChunks, key, value, &found);
+        if (r != SprawlResult_OK) return r;
+        if (!found) return SprawlResult_Corrupt;
+        chunk_get(value, points_out);
+        if (!chunk_validate(preview_points_count, chunk_index, points_out, CHUNK_POINTS_MAX)) return SprawlResult_Corrupt;
+        *stored_count_out = CHUNK_POINTS_MAX;
+    } else {
+        if (preview_points_count == 1) {
+            CHECK(!g->has_pending);
+            *stored_count_out = 4;
+            for (u32 i = 0; i < *stored_count_out; i++) {
+                memcpy(&points_out[i], &g->tail[0], sizeof(sprawl_point));
+            }
+        } else if (chunk_index == g->sealed_chunks) {
+            *stored_count_out = g->tail_len;
+            memcpy(points_out, g->tail, g->tail_len * sizeof(sprawl_point));
+            if (g->has_pending) {
+                points_out[(*stored_count_out)++] = g->pending;
+            }
+            
+            if (*stored_count_out < CHUNK_POINTS_MAX)  {
+                points_out[*stored_count_out] = points_out[*stored_count_out-1];
+                (*stored_count_out)++;
+            }
+        } else {
+            CHECK(g->tail_len == CHUNK_POINTS_MAX - 1 && g->has_pending);
+            *stored_count_out = 4;
+            points_out[0] = g->tail[CHUNK_POINTS_MAX - 3];
+            points_out[1] = g->tail[CHUNK_POINTS_MAX - 2];
+            points_out[2] = g->pending;
+            points_out[3] = g->pending;
+        }
+    }
+
+    return r;
+}
+
+static SprawlResult gesture_cleanup(sprawl_board *b, sprawl_draw_gesture *g) {
+    SprawlResult r = SprawlResult_OK;
+    while (g->cleanup_chunk < g->sealed_chunks) {
+        u8 key[GESTURE_CHUNK_KEY_SIZE_BYTES];
+        doc_id_key_put(key, g->id);
+        put_u32be(key + DOC_ID_SIZE, g->cleanup_chunk);
+        bool found;
+        r = scratch_delete(b->sc, ScratchTable_GestureChunks, key, &found);
+        if (r != SprawlResult_OK) return r;
+        CHECK(found);
+        g->cleanup_chunk++;
+    }
+
+    return r;
+}
+
+SprawlResult board_draw_gesture_cancel(sprawl_board *b, sprawl_draw_gesture *g) {
+    CHECK(b->sc != NULL);
+    if (g->state == GestureState_Drawing || g->state == GestureState_FlushPending) {
+        g->state = GestureState_Cancel;
+        g->cleanup_chunk = 0;
+        g->committed = false;
+    }
+
+    CHECK(g->state == GestureState_Cancel);
+    SprawlResult r = gesture_cleanup(b, g); 
+    if (r != SprawlResult_OK) return r;
+
+    g->state = GestureState_Done;
+    return SprawlResult_OK;
+}
+
+static u32 gesture_chunk_from_tail(const sprawl_draw_gesture *g, sprawl_point *chunk_points_out) {
+    u32 stored_count;
+    if (g->point_count == 1) {
+        stored_count = 4;
+        chunk_points_out[0] = g->tail[0];
+        chunk_points_out[1] = g->tail[0];
+        chunk_points_out[2] = g->tail[0];
+        chunk_points_out[3] = g->tail[0];
+    } else {
+        stored_count = g->tail_len;
+        for (u32 i = 0; i < g->tail_len; i++) {
+            chunk_points_out[i] = g->tail[i];
+        }
+
+        if (g->tail_len < CHUNK_POINTS_MAX) {
+            chunk_points_out[g->tail_len] = g->tail[g->tail_len - 1];
+            stored_count++;
+        }
+    }
+    return stored_count;
+}
+
+SprawlResult board_draw_gesture_commit(sprawl_board *b, sprawl_draw_gesture *g) {
+    CHECK(b->sc != NULL);
+    if (g->state == GestureState_Drawing) g->state = GestureState_FlushPending;
+    CHECK(g->state >= GestureState_FlushPending && g->state <= GestureState_Cleanup);
+
+    SprawlResult r;
+
+    if (g->state == GestureState_FlushPending) {
+        if (g->has_pending) {
+            r = gesture_accept_point(b, g, g->pending);
+            if (r != SprawlResult_OK) return r;
+            g->has_pending = false;
+        }
+
+        if (g->point_count == 0) {
+            g->state = GestureState_Done;
+            g->committed = false;
+            return SprawlResult_OK;
+        }
+
+        if (g->tail_len > 0) {
+            sprawl_point chunk_points[CHUNK_POINTS_MAX];
+            u32 stored_count = gesture_chunk_from_tail(g, chunk_points);
+
+            sprawl_bounds bounds;
+            if (!board_chunk_bounds(chunk_points, stored_count, g->radius, &bounds)) return SprawlResult_Invalid;
+            u32 k = chunk_bounds_k(bounds);
+            sprawl_spatial_axis spatial_x, spatial_y;
+            if (!spatial_axis(g->anchor.tile_x, bounds.min_x, bounds.max_x, k, &spatial_x)) return SprawlResult_Invalid;
+            if (!spatial_axis(g->anchor.tile_y, bounds.min_y, bounds.max_y, k, &spatial_y)) return SprawlResult_Invalid;
+
+            g->bounds = bounds_merge(g->bounds, bounds);
+        }
+
+        g->rec.anchor = g->anchor;
+        g->rec.color = g->color;
+        g->rec.radius = g->radius;
+        g->rec.bounds = g->bounds;
+        g->rec.point_count = g->point_count;
+
+        g->state = GestureState_Begin;
+    }
+
+    if (g->state == GestureState_Begin) {
+        r = board_stroke_begin(b, g->id, &g->rec);
+        if (r != SprawlResult_OK) return r;
+        g->state = GestureState_Chunk;
+    }
+
+    if (g->state == GestureState_Chunk) {
+        u32 total_chunks = board_chunk_count(g->point_count);
+        while(g->commit_chunk < total_chunks) {
+            if (!g->has_staged_chunk) {
+                if (g->commit_chunk < g->sealed_chunks) {
+                    u8 key[GESTURE_CHUNK_KEY_SIZE_BYTES];
+                    doc_id_key_put(key, g->id);
+                    put_u32be(key + DOC_ID_SIZE, g->commit_chunk);
+                    u8 chunk_bytes[CHUNK_SIZE_BYTES];
+                    bool found;
+                    r = scratch_get(b->sc, ScratchTable_GestureChunks, key, chunk_bytes, &found);
+                    if (r != SprawlResult_OK) return r;
+                    if (!found) return SprawlResult_Corrupt;
+                    chunk_get(chunk_bytes, g->staged_chunk);
+                    if (!chunk_validate(g->point_count, g->commit_chunk, g->staged_chunk, board_chunk_points_count(g->point_count, g->commit_chunk))) return SprawlResult_Corrupt;
+                } else {
+                    gesture_chunk_from_tail(g, g->staged_chunk);
+                }
+                g->has_staged_chunk = true;
+            }
+
+            r = board_stroke_chunk(b, g->id, &g->rec, g->commit_chunk, g->staged_chunk, board_chunk_points_count(g->point_count, g->commit_chunk));
+            if (r != SprawlResult_OK) return r;
+            g->commit_chunk++;
+            g->has_staged_chunk = false;
+        }
+
+        g->state = GestureState_Finish;
+    }
+
+    if (g->state == GestureState_Finish) {
+        r = board_stroke_finish(b, g->id, &g->dot);
+        if (r != SprawlResult_OK) return r;
+        g->committed = true;
+        g->cleanup_chunk = 0;
+        g->state = GestureState_Cleanup;
+    }
+
+    if (g->state == GestureState_Cleanup) {
+        r = gesture_cleanup(b, g);
+        if (r != SprawlResult_OK) return r;
+        g->state = GestureState_Done;
+    }
+
     return SprawlResult_OK;
 }

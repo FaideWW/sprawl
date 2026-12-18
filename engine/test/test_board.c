@@ -8,6 +8,7 @@
 #include "profile.h"
 #include "result.h"
 #include "rng.h"
+#include "scratch.h"
 #include "sprawl_types.h"
 #include "store.h"
 #include "tests.h"
@@ -22,6 +23,9 @@
 #define CHUNKS_MAX 8
 #define WRITERS_MAX 256
 
+#define RUN2(c1, c2, r, expr) \
+    while (((r) = (expr)) == SprawlResult_Pending) { CHECK((c1)->in_flight > 0 || (c2)->in_flight > 0); if ((c1)->in_flight > 0) { cache_poll(c1); } if ((c2)->in_flight > 0) {cache_poll(c2); } }
+
 // fixtures
 static u8 pages[BOARD_CACHE_SLOTS][PAGE_SIZE_BYTES];
 static sprawl_cache_slot slots[BOARD_CACHE_SLOTS];
@@ -31,6 +35,14 @@ static sprawl_store s;
 static mem_io m;
 static sprawl_doc d;
 static sprawl_board b;
+
+// scratch
+static mem_io m_sc;
+static u8 pages_sc[SCRATCH_CACHE_SLOTS][PAGE_SIZE_BYTES];
+static sprawl_cache_slot slots_sc[SCRATCH_CACHE_SLOTS];
+static sprawl_cache c_sc;
+static sprawl_table tables_sc[SCRATCH_TABLE_COUNT];
+static sprawl_scratch sc;
 
 // model
 static struct {
@@ -145,7 +157,12 @@ static void restart(u64 *rng) {
     while (writers[writer_count].id == 0) writers[writer_count].id = rng_next(rng);
     doc_init(&d, &s, writers[writer_count].id); 
     writer_count++;
-    board_init(&b, &d);
+
+    mem_io_init(&m_sc, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
+    cache_init(&c_sc, pages_sc, slots_sc, SCRATCH_CACHE_SLOTS, mem_io_adapter(&m_sc));
+    scratch_init(&sc, &c_sc, tables_sc, SCRATCH_TABLE_COUNT);
+
+    board_init(&b, &d, &sc);
 }
 
 static void fresh(u64 *rng) {
@@ -163,10 +180,17 @@ static void fresh(u64 *rng) {
     model_count = 0;
     memset(writers, 0, sizeof(writers));
     writer_count = 0;
-
     while (writers[writer_count].id == 0) writers[writer_count].id = rng_next(rng);
+
+    // init scratch store structs
+    mem_io_init(&m_sc, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
+    cache_init(&c_sc, pages_sc, slots_sc, SCRATCH_CACHE_SLOTS, mem_io_adapter(&m_sc));
+    board_scratch_tables(tables_sc);
+    memset(&sc, 0, sizeof(sc));
+
+    scratch_init(&sc, &c_sc, tables_sc, SCRATCH_TABLE_COUNT);
     doc_init(&d, &s, writers[writer_count].id); 
-    board_init(&b, &d);
+    board_init(&b, &d, &sc);
 
     writer_count++;
 }
@@ -580,6 +604,47 @@ static void test_board_invalid_input(u64 *rng) {
     CHECK(board_view_query_init(&q, (sprawl_view_bounds){ 0.0, 1.0, -__builtin_inff(), 1.0}, out, 1) == SprawlResult_Invalid);
     CHECK(board_view_query_init(&q, (sprawl_view_bounds){ 0.0, 1.0, 2.0, 1.0}, out, 1) == SprawlResult_Invalid);
     CHECK(board_view_query_init(&q, (sprawl_view_bounds){ 0.0, -100.0, 0.0, 1.0}, out, 1) == SprawlResult_Invalid);
+    
+    sprawl_draw_gesture g;
+    sprawl_camera camera = {
+        .center_x = 0.0,
+        .center_y = 0.0,
+        .width_px = 800.0,
+        .height_px = 600.0,
+        .zoom = 0.0,
+    };
+    CHECK(board_draw_gesture_begin(&b, &g, 0, camera, 0x0000, 1.0) == SprawlResult_Invalid);
+    camera.zoom = 1.0;
+    camera.width_px = 0.0;
+    CHECK(board_draw_gesture_begin(&b, &g, 0, camera, 0x0000, 1.0) == SprawlResult_Invalid);
+    camera.width_px = 800;
+    camera.center_x = 0x1p256;
+    CHECK(board_draw_gesture_begin(&b, &g, 0, camera, 0x0000, 1.0) == SprawlResult_Invalid);
+    camera.center_x = 0;
+    CHECK(board_draw_gesture_begin(&b, &g, 0, camera, 0x0000, -1.0) == SprawlResult_Invalid);
+    
+    CHECK(board_draw_gesture_begin(&b, &g, 0, camera, 0x0000, 1.0) == SprawlResult_OK);
+    sprawl_point samples[4] = {
+        {__builtin_inf(), 0.0, 1.0},
+        {0.0, __builtin_nanf(""), 1.0},
+        {0.0, 0.0, 2.0},
+        {0x1p126f, 0.0, 1.0},
+    };
+    u32 consumed_out;
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g, samples, 1, &consumed_out));
+    CHECK(r == SprawlResult_Invalid);
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g, samples + 1, 1, &consumed_out));
+    CHECK(r == SprawlResult_Invalid);
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g, samples + 2, 1, &consumed_out));
+    CHECK(r == SprawlResult_Invalid);
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g, NULL, 1, &consumed_out));
+    CHECK(r == SprawlResult_Invalid);
+    camera.center_x = 0x1p126f;
+    CHECK(board_draw_gesture_begin(&b, &g, 0, camera, 0x0000, 1.0) == SprawlResult_OK);
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g, samples + 3, 1, &consumed_out));
+    CHECK(r == SprawlResult_Invalid);
+
+
 }
 
 static void stroke_create_corrupt(sprawl_id id, const u8 *record) {
@@ -632,6 +697,15 @@ static void view_query_corrupt(sprawl_view_bounds view) {
     bool done;
     RUN(&c, r, board_view_query_step(&b, &q, 100, &done));
     CHECK(r == SprawlResult_Corrupt);
+}
+
+static void samples_fill(sprawl_point *samples, u32 sample_count) {
+    samples[0] = (sprawl_point){0,0,1};
+    for (u32 i = 1; i < sample_count; i++) {
+        samples[i].x = (f32)i * 3.0f;
+        samples[i].y = (f32)(f32)(i % 7);
+        samples[i].p = 1.0;
+    }
 }
 
 static void test_board_corrupt_load(u64 *rng) {
@@ -752,6 +826,65 @@ static void test_board_corrupt_load(u64 *rng) {
     rel_bounds.max_y = 300;
     spatial_insert(key, rel_bounds);
     view_query_corrupt(view);   
+
+    restart(rng);
+    sprawl_draw_gesture g;
+    sprawl_camera camera = {
+        .center_x = 0,
+        .center_y = 0,
+        .zoom = 1.0,
+        .width_px = 800,
+        .height_px = 600,
+    };
+
+    r = board_draw_gesture_begin(&b, &g, 0, camera, 0x0000, 1.0);
+    CHECK(r == SprawlResult_OK);
+    sprawl_point samples[13];
+    samples_fill(samples, 13);
+    u32 consumed_out;
+
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g, samples, 13, &consumed_out));
+    CHECK(r == SprawlResult_OK);
+    CHECK(g.sealed_chunks == 1);
+
+    u8 gesture_key[GESTURE_CHUNK_KEY_SIZE_BYTES];
+    u8 gesture_value[CHUNK_SIZE_BYTES];
+    doc_id_key_put(gesture_key, g.id);
+    put_u32be(gesture_key + DOC_ID_SIZE, 0);
+
+    bool found_out;
+    RUN2(&c, &c_sc, r, scratch_get(&sc, ScratchTable_GestureChunks, gesture_key, gesture_value, &found_out));
+    CHECK(r == SprawlResult_OK);
+    CHECK(found_out);
+
+    put_f32le(gesture_value + 8, 2.0f);
+    RUN2(&c, &c_sc, r, scratch_put(&sc, ScratchTable_GestureChunks, gesture_key, gesture_value));
+    CHECK(r == SprawlResult_OK);
+
+    sprawl_point points_out[CHUNK_POINTS_MAX];
+    u32 stored_out;
+    RUN2(&c, &c_sc, r, board_draw_gesture_chunk_get(&b, &g, 0, points_out, &stored_out));
+    CHECK(r == SprawlResult_Corrupt);
+    RUN2(&c, &c_sc, r, board_draw_gesture_commit(&b, &g));
+    CHECK(r == SprawlResult_Corrupt);
+
+    restart(rng);
+    r = board_draw_gesture_begin(&b, &g, 0, camera, 0x0000, 1.0);
+    CHECK(r == SprawlResult_OK);
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g, samples, 13, &consumed_out));
+    CHECK(r == SprawlResult_OK);
+
+    RUN(&c_sc, r, cache_write_dirty(&c_sc));
+    CHECK(r == SprawlResult_OK);
+    cache_drop_all(&c_sc);
+
+    u8 *page = m_sc.pages[sc.trees[ScratchTable_GestureChunks].root];
+    put_f32le(page + 8, FLT_MAX);
+
+    RUN2(&c, &c_sc, r, board_draw_gesture_chunk_get(&b, &g, 0, points_out, &stored_out));
+    CHECK(r == SprawlResult_Corrupt);
+    RUN2(&c, &c_sc, r, board_draw_gesture_commit(&b, &g));
+    CHECK(r == SprawlResult_Corrupt);
 }
 
 static int chunk_ref_compare(sprawl_chunk_ref ref1, sprawl_chunk_ref ref2) {
@@ -934,17 +1067,40 @@ static void persist_ok(void) {
     CHECK(r == SprawlResult_OK);
 }
 
+static SprawlResult append_batches(u64 *rng, sprawl_draw_gesture *g, sprawl_point *samples, u32 sample_count) {
+    u32 pos = 0;
+    u32 consumed = 0;
+    SprawlResult r;
+    while (pos < sample_count) {
+        u32 batch_size = (u32)(rng_next(rng) % CHUNK_POINTS_MAX) + 1;
+        if (batch_size > sample_count - pos) batch_size = sample_count - pos;
+        u32 remaining_in_batch = batch_size;
+        r = SprawlResult_Pending;
+        while (remaining_in_batch > 0 && r == SprawlResult_Pending) {
+            r = board_draw_gesture_append(&b, g, samples + pos, remaining_in_batch, &consumed);
+            pos += consumed;
+            remaining_in_batch -= consumed;
+            if (r == SprawlResult_Pending) cache_poll(&c_sc);
+        }
+        CHECK(r == SprawlResult_OK);
+    }
+
+    return r;
+}
+
 static void test_board_random(u64 *rng) {
     fresh(rng);
     u64 now_ms = 0;
     for (u32 i = 0; i < 400; i++) {
         CHECK(model_count < MODEL_STROKES_MAX);
 
-        model[model_count].point_count = 1 + (u32)rng_next(rng) % POINTS_MAX;
-        points_fill(rng, model[model_count].points, model[model_count].point_count);
-
         sprawl_anchor anchor;
+        now_ms += rng_next(rng) % 10000;
+
         if (i % 2 == 0) {
+            model[model_count].point_count = 1 + (u32)rng_next(rng) % POINTS_MAX;
+            points_fill(rng, model[model_count].points, model[model_count].point_count);
+
             // random points
             anchor.scale_l = (i8)(rng_next(rng) % 129 - 64);
             anchor.tile_x.lo = rng_next(rng);
@@ -952,38 +1108,125 @@ static void test_board_random(u64 *rng) {
             anchor.tile_y.lo = rng_next(rng);
             anchor.tile_y.hi = (i64)rng_next(rng);
             model[model_count].clustered = false;
+            model[model_count].anchor = anchor;
+            model[model_count].color = (u32)rng_next(rng);
+            model[model_count].radius = (f32)(rng_next(rng) % 500) / 10.0f;
+            if (model[model_count].radius < 0.0f) model[model_count].radius *= -1.0f;
+
+            sprawl_draw_op op = draw_ok(now_ms, 
+                                        model[model_count].anchor, 
+                                        model[model_count].color, 
+                                        model[model_count].radius, 
+                                        model[model_count].points, 
+                                        model[model_count].point_count);
+
+            model[model_count].id = op.id;
+
+            writers[writer_count-1].max_seq++;
+            CHECK(op.dot.writer == writers[writer_count-1].id);
+            CHECK(op.dot.seq == writers[writer_count-1].max_seq);
+            model[model_count].dot = op.dot;
+            model_count++;
         } else {
-            // clustered points (for view query)
-            anchor.scale_l = (i8)(rng_next(rng) % 33 - 16);
-            f64 wx = (f64)((i64)(rng_next(rng) % 2049) - 1024);
-            f64 wy = (f64)((i64)(rng_next(rng) % 2049) - 1024);
-            f64 frac;
-            anchor.tile_x = tile_from_f64(wx * f64_exp2(anchor.scale_l), &frac);
-            anchor.tile_y = tile_from_f64(wy * f64_exp2(anchor.scale_l), &frac);
-            model[model_count].clustered = true;
+            i8 scale_l = (i8)((i64)(rng_next(rng) % 33) - 16);
+            f64 q = 1.0 + (f64)(rng_next(rng) % 100) / 100.0;
+            f64 inv_q = 1.0 / q;
+            sprawl_camera camera = {
+                .center_x = (f32)((i64)(rng_next(rng) % 1025) - 512),
+                .center_y = (f32)((i64)(rng_next(rng) % 1025) - 512),
+                .zoom = f64_exp2(scale_l) * q,
+                .width_px = 800,
+                .height_px = 600,
+            };
+
+            sprawl_point samples[POINTS_MAX];
+            sprawl_point filtered_points[POINTS_MAX];
+            u32 sample_count = 1 + (rng_next(rng) % POINTS_MAX);
+
+            samples[0].x = 0;
+            samples[0].y = 0;
+            samples[0].p = 1.0;
+            filtered_points[0] = samples[0];
+            u32 expected_count = 1;
+
+            f64 center_fx, center_fy;
+            sprawl_tile center_tile_x = tile_from_f64(camera.center_x * f64_exp2(scale_l), &center_fx);
+            sprawl_tile center_tile_y = tile_from_f64(camera.center_y * f64_exp2(scale_l), &center_fy);
+            f64 frac_x, frac_y;
+            sprawl_tile offset0_tile_x = tile_from_f64(center_fx + ((f64)samples[0].x - camera.width_px * 0.5) * inv_q, &frac_x);
+            sprawl_tile offset0_tile_y = tile_from_f64(center_fy + ((f64)samples[0].y - camera.height_px * 0.5) * inv_q, &frac_y);
+
+            i192 center_i192_x = i192_from_tile(center_tile_x);
+            i192 center_i192_y = i192_from_tile(center_tile_y);
+            i192 offset0_i192_x = i192_from_tile(offset0_tile_x);
+            i192 offset0_i192_y = i192_from_tile(offset0_tile_y);
+
+            anchor.scale_l = scale_l;
+            anchor.tile_x = tile_from_i192(i192_add(center_i192_x, offset0_i192_x));
+            anchor.tile_y = tile_from_i192(i192_add(center_i192_y, offset0_i192_y));
+
+            for (u32 j = 1; j < sample_count; j++) {
+                samples[j].p = 1.0;
+                if (j % 8 == 0) {
+                    samples[j].x = samples[j-1].x + 0.5f;
+                    samples[j].y = samples[j-1].y;
+                } else {
+                    samples[j].x = (f32)j * 3.0f;
+                    samples[j].y = (f32)(j % 7);
+
+                }
+                if (j % 8 != 0 || j == sample_count - 1) {
+                    filtered_points[expected_count++] = samples[j];
+                }
+            }
+
+            for (u32 j = 0; j < expected_count; j++) {
+                filtered_points[j].x = (f32)(frac_x + ((f64)filtered_points[j].x - (f64)samples[0].x) * inv_q);
+                filtered_points[j].y = (f32)(frac_y + ((f64)filtered_points[j].y - (f64)samples[0].y) * inv_q);
+            }
+
+            u32 color = (u32)rng_next(rng);
+            f32 radius_px = (f32)(rng_next(rng) % 100) / 100.0f;
+
+            // clustered points (drawn via gesture)
+            sprawl_draw_gesture g;
+            SprawlResult r;
+            CHECK(board_draw_gesture_begin(&b, &g, now_ms, camera, color, radius_px) == SprawlResult_OK);
+            CHECK(append_batches(rng, &g, samples, sample_count) == SprawlResult_OK);
+
+            if (i % 20 == 1) {
+                RUN2(&c, &c_sc, r, board_draw_gesture_cancel(&b, &g));
+                CHECK(r == SprawlResult_OK);
+                CHECK(!g.committed);
+                sprawl_stroke_record rec;
+                bool found, visible;
+                RUN(&c, r, board_stroke_get(&b, g.id, &rec, &found));
+                CHECK(r == SprawlResult_OK);
+                CHECK(!found);
+                RUN(&c, r, doc_stroke_visible(&d, g.id, &visible));
+                CHECK(r == SprawlResult_OK);
+                CHECK(!visible);
+            } else {
+                RUN2(&c, &c_sc, r, board_draw_gesture_commit(&b, &g));
+                CHECK(r == SprawlResult_OK);
+                CHECK(g.committed);
+                CHECK(g.rec.point_count == expected_count);
+                model[model_count].id = g.id;
+                model[model_count].dot = g.dot;
+                model[model_count].anchor = anchor;
+                model[model_count].color = color;
+                model[model_count].radius = radius_px / (f32)q;
+                model[model_count].point_count = expected_count;
+                model[model_count].clustered = true;
+                memcpy(model[model_count].points, filtered_points, expected_count * sizeof(sprawl_point));
+
+                writers[writer_count-1].max_seq++;
+                CHECK(g.dot.writer == writers[writer_count-1].id);
+                CHECK(g.dot.seq == writers[writer_count-1].max_seq);
+                model_count++;
+            }
         }
 
-        model[model_count].anchor = anchor;
-        model[model_count].color = (u32)rng_next(rng);
-        model[model_count].radius = (f32)(rng_next(rng) % 500) / 10.0f;
-        if (model[model_count].radius < 0.0f) model[model_count].radius *= -1.0f;
-
-        now_ms += rng_next(rng) % 10000;
-
-        sprawl_draw_op op = draw_ok(now_ms, 
-                                    model[model_count].anchor, 
-                                    model[model_count].color, 
-                                    model[model_count].radius, 
-                                    model[model_count].points, 
-                                    model[model_count].point_count);
-        
-        model[model_count].id = op.id;
-
-        writers[writer_count-1].max_seq++;
-        CHECK(op.dot.writer == writers[writer_count-1].id);
-        CHECK(op.dot.seq == writers[writer_count-1].max_seq);
-        model[model_count].dot = op.dot;
-        model_count++;
 
         if (i % 16 == 0 && writer_count < WRITERS_MAX) {
             persist_ok();
@@ -1096,6 +1339,110 @@ static void test_board_io_error(u64 *rng) {
         CHECK(q.count == q_ref.count);
         CHECK(memcmp(view_out2, view_out, sizeof(view_out2)) == 0);
     }
+
+    restart(rng);
+    m_sc.fail_call = 1;
+    sprawl_draw_gesture g;
+    sprawl_camera camera = { 0,0,1.0,800,600 };
+    CHECK(board_draw_gesture_begin(&b, &g, 0, camera, 0x0000, 1.0f) == SprawlResult_OK);
+    sprawl_point samples[450];
+    samples_fill(samples, 450);
+
+    u32 pos = 0;
+    u32 consumed = 0;
+    r = SprawlResult_OK;
+    while (pos < 450) {
+        r = board_draw_gesture_append(&b, &g, samples + pos, 450 - pos, &consumed);
+        pos += consumed;
+        if (r == SprawlResult_Pending) { 
+            cache_poll(&c_sc); 
+            continue;
+        }
+        if (r != SprawlResult_OK) break;
+    }
+
+    CHECK(r == SprawlResult_IOError);
+    m_sc.fail_call = 0;
+    CHECK(append_batches(rng, &g, samples + pos, 450 - pos) == SprawlResult_OK);
+    RUN2(&c, &c_sc, r, board_draw_gesture_commit(&b, &g));
+    CHECK(r == SprawlResult_OK);
+    CHECK(g.rec.point_count == 450);
+
+    for (u64 k = 1;; k++) {
+        restart(rng);
+        CHECK(board_draw_gesture_begin(&b, &g, 0, camera, 0x0000, 1.0f) == SprawlResult_OK);
+        CHECK(append_batches(rng, &g, samples, 60) == SprawlResult_OK);
+
+        RUN(&c_sc, r, cache_write_dirty(&c_sc));
+        CHECK(r == SprawlResult_OK);
+        cache_drop_all(&c_sc);
+
+        m_sc.fail_call = m_sc.calls + k;
+        RUN2(&c, &c_sc, r, board_draw_gesture_cancel(&b, &g));
+        m_sc.fail_call = 0;
+        if (r == SprawlResult_OK) {
+            CHECK(k > 1);
+            break;
+        }
+        CHECK(r == SprawlResult_IOError);
+        RUN2(&c, &c_sc, r, board_draw_gesture_cancel(&b, &g));
+        CHECK(r == SprawlResult_OK);
+        bool found;
+        sprawl_stroke_record rec;
+        RUN(&c, r, board_stroke_get(&b, g.id, &rec, &found));
+        CHECK(r == SprawlResult_OK);
+        CHECK(!found);
+    }
+
+    for (u64 k = 1;; k++) {
+        restart(rng);
+        CHECK(board_draw_gesture_begin(&b, &g, 0, camera, 0x0000, 1.0f) == SprawlResult_OK);
+        CHECK(append_batches(rng, &g, samples, 60) == SprawlResult_OK);
+
+        m.fail_call = m.calls + k;
+        RUN2(&c, &c_sc, r, board_draw_gesture_commit(&b, &g));
+        m.fail_call = 0;
+        if (r == SprawlResult_OK) {
+            CHECK(k > 1);
+            break;
+        }
+        CHECK(r == SprawlResult_IOError);
+        bool visible;
+        RUN2(&c, &c_sc, r, doc_stroke_visible(&d, g.id, &visible));
+        CHECK(r == SprawlResult_OK);
+        CHECK(!visible);
+        check_model(rng);
+        RUN2(&c, &c_sc, r, board_draw_gesture_commit(&b, &g));
+        CHECK(r == SprawlResult_OK);
+    }
+    
+    for (u64 k = 1;; k++) {
+        restart(rng);
+        CHECK(board_draw_gesture_begin(&b, &g, 0, camera, 0x0000, 1.0f) == SprawlResult_OK);
+        CHECK(append_batches(rng, &g, samples, 60) == SprawlResult_OK);
+
+        RUN(&c_sc, r, cache_write_dirty(&c_sc));
+        CHECK(r == SprawlResult_OK);
+        cache_drop_all(&c_sc);
+
+        m_sc.fail_call = m_sc.calls + k;
+        RUN2(&c, &c_sc, r, board_draw_gesture_commit(&b, &g));
+        m_sc.fail_call = 0;
+        if (r == SprawlResult_OK) {
+            CHECK(k > 1);
+            break;
+        }
+        CHECK(r == SprawlResult_IOError);
+        bool visible;
+        RUN2(&c, &c_sc, r, doc_stroke_visible(&d, g.id, &visible));
+        CHECK(r == SprawlResult_OK);
+        CHECK(!visible);
+        check_model(rng);
+        RUN2(&c, &c_sc, r, board_draw_gesture_commit(&b, &g));
+        CHECK(r == SprawlResult_OK);
+    }
+
+    
 }
 
 static sprawl_view_query query_view(sprawl_view_bounds view, sprawl_chunk_ref *out, u32 out_cap, bool *done_out) {
@@ -1321,6 +1668,215 @@ static void test_board_view_query(u64 *rng) {
     CHECK(q.incomplete);
 }
 
+static void test_board_gesture(u64 *rng) {
+    fresh(rng);
+    sprawl_draw_gesture g;
+    sprawl_camera cam = {
+        .zoom = 1.0,
+        .width_px = 800,
+        .height_px = 600,
+    };
+    SprawlResult r = board_draw_gesture_begin(&b, &g, 0, cam, 0x0000, 1.0);
+    CHECK(r == SprawlResult_OK);
+
+    RUN2(&c, &c_sc, r, board_draw_gesture_commit(&b, &g));
+    CHECK(r == SprawlResult_OK);
+    CHECK(!g.committed);
+    bool visible, found;
+    RUN(&c, r, doc_stroke_visible(b.d, g.id, &visible));
+    CHECK(r == SprawlResult_OK);
+    CHECK(!visible);
+    u8 value[STROKE_RECORD_SIZE_BYTES];
+    RUN(&c, r, doc_stroke_get(b.d, g.id, value, &found));
+    CHECK(r == SprawlResult_OK);
+    CHECK(!found);
+
+    r = board_draw_gesture_begin(&b, &g, 0, cam, 0x0000, 1.0);
+    CHECK(r == SprawlResult_OK);
+
+    RUN2(&c, &c_sc, r, board_draw_gesture_cancel(&b, &g));
+    CHECK(r == SprawlResult_OK);
+    CHECK(!g.committed);
+    RUN(&c, r, doc_stroke_visible(b.d, g.id, &visible));
+    CHECK(r == SprawlResult_OK);
+    CHECK(!visible);
+    RUN(&c, r, doc_stroke_get(b.d, g.id, value, &found));
+    CHECK(r == SprawlResult_OK);
+    CHECK(!found);
+
+    sprawl_point samples[512];
+    r = board_draw_gesture_begin(&b, &g, 0, cam, 0x0000, 1.0);
+    CHECK(r == SprawlResult_OK);
+    u32 consumed;
+    samples[0] = (sprawl_point){
+        .x = 5.0,
+        .y = 5.0,
+        .p = 1.0,
+    };
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g, samples, 1, &consumed));
+    CHECK(r == SprawlResult_OK);
+
+    sprawl_point points_out[512];
+    u32 stored_count;
+    RUN2(&c, &c_sc, r, board_draw_gesture_chunk_get(&b, &g, 0, points_out, &stored_count));
+    CHECK(r == SprawlResult_OK);
+    CHECK(g.point_count == 1);
+    CHECK(stored_count == 4);
+
+    RUN2(&c, &c_sc, r, board_draw_gesture_commit(&b, &g));
+    CHECK(r == SprawlResult_OK);
+    CHECK(g.committed);
+    CHECK(g.rec.point_count == 1);
+
+    u32 point_count, chunk_count;
+    CHECK(!board_draw_gesture_visible(&g, &point_count, &chunk_count));
+
+    r = board_draw_gesture_begin(&b, &g, 0, cam, 0x0000, 1.0);
+    samples[1] = (sprawl_point){
+        .x = 6.0,
+        .y = 5.0,
+        .p = 1.0,
+    };
+    samples[2] = (sprawl_point){
+        .x = 7.0,
+        .y = 5.0,
+        .p = 1.0,
+    };
+
+    u32 pre_pending_count, pending_count, post_pending_count;
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g, samples, 1, &consumed));
+    CHECK(r == SprawlResult_OK);
+    CHECK(g.point_count == 1);
+
+    CHECK(board_draw_gesture_visible(&g, &pre_pending_count, &chunk_count));
+
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g, samples + 1, 1, &consumed));
+    CHECK(r == SprawlResult_OK);
+    CHECK(g.point_count == 1);
+    CHECK(board_draw_gesture_visible(&g, &pending_count, &chunk_count));
+    
+    CHECK(pre_pending_count < pending_count);
+
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g, samples + 2, 1, &consumed));
+    CHECK(r == SprawlResult_OK);
+    CHECK(g.point_count == 2);
+    
+    CHECK(board_draw_gesture_visible(&g, &post_pending_count, &chunk_count));
+    CHECK(pending_count == post_pending_count);
+
+    restart(rng);
+    r = board_draw_gesture_begin(&b, &g, 0, cam, 0x0000, 1.0);
+    for (u32 i = 0; i < 12; i++) {
+        samples[i] = (sprawl_point){
+            .x = (f32)i * 2,
+            .y = (f32)i,
+            .p = 1.0,
+        };
+    }
+
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g, samples, 12, &consumed));
+    CHECK(r == SprawlResult_OK);
+    CHECK(g.tail_len == 13);
+    samples[12] = samples[11];
+    samples[12].x += (f32)0.5;
+
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g, samples + 12, 1, &consumed));
+    CHECK(r == SprawlResult_OK);
+
+    CHECK(board_draw_gesture_visible(&g, &point_count, &chunk_count));
+    CHECK(point_count == 13);
+    CHECK(chunk_count == 2);
+    CHECK(g.sealed_chunks == 0);
+
+    RUN2(&c, &c_sc, r, board_draw_gesture_commit(&b, &g));
+    CHECK(r == SprawlResult_OK);
+
+    sprawl_stroke_record rec;
+    RUN(&c, r, board_stroke_get(&b, g.id, &rec, &found));
+    CHECK(r == SprawlResult_OK);
+    CHECK(found);
+    CHECK(rec.point_count == 13);
+
+    restart(rng);
+    sprawl_point chunks[64][CHUNK_POINTS_MAX];
+    u32 saved_counts[64];
+    samples_fill(samples, 450);
+
+    r = board_draw_gesture_begin(&b, &g, 0, cam, 0x0000, 1.0);
+    CHECK(r == SprawlResult_OK);
+
+    CHECK(append_batches(rng, &g, samples, 450) == SprawlResult_OK);
+
+    CHECK(board_draw_gesture_visible(&g, &point_count, &chunk_count));
+    CHECK(point_count == 450);
+    CHECK(chunk_count == board_chunk_count(450));
+
+    for (u32 i = 0; i < board_chunk_count(point_count); i++) {
+        RUN2(&c, &c_sc, r, board_draw_gesture_chunk_get(&b, &g, i, chunks[i], &saved_counts[i]));
+        CHECK(r == SprawlResult_OK);
+    }
+
+    r = board_draw_gesture_cancel(&b, &g);
+    CHECK(!board_draw_gesture_visible(&g, &point_count, &chunk_count));
+    if (r == SprawlResult_Pending) RUN2(&c, &c_sc, r, board_draw_gesture_cancel(&b, &g));
+    CHECK(r == SprawlResult_OK);
+    CHECK(!g.committed);
+    RUN(&c, r, board_stroke_get(&b, g.id, &rec, &found));
+    CHECK(!found);
+    u64 watermark = sc.next_page;
+    CHECK(watermark > SCRATCH_CACHE_SLOTS);
+
+    sprawl_draw_gesture g2;    
+    r = board_draw_gesture_begin(&b, &g2, 0, cam, 0x0000, 1.0);
+    CHECK(r == SprawlResult_OK);
+
+    CHECK(append_batches(rng, &g2, samples, 450) == SprawlResult_OK);
+    CHECK(sc.next_page <= watermark);
+
+    persist_ok();
+    cache_drop_all(&c);
+    r = SprawlResult_Pending;
+    while (r == SprawlResult_Pending) {
+        r = board_draw_gesture_commit(&b, &g2);
+        if (r == SprawlResult_Pending && g2.state <= GestureState_Finish) {
+            CHECK(board_draw_gesture_visible(&g2, &point_count, &chunk_count));
+        } else if (r == SprawlResult_Pending && g2.state == GestureState_Cleanup) {
+            CHECK(!board_draw_gesture_visible(&g2, &point_count, &chunk_count));
+        }
+        if (r == SprawlResult_Pending) {
+            CHECK(c.in_flight > 0 || c_sc.in_flight > 0);
+
+            if (c.in_flight > 0) cache_poll(&c);
+            if (c_sc.in_flight > 0) cache_poll(&c_sc);
+        }
+    }
+
+    CHECK(r == SprawlResult_OK);        
+    CHECK(!board_draw_gesture_visible(&g2, &point_count, &chunk_count));
+
+    CHECK(g2.committed);
+    RUN(&c, r, board_stroke_get(&b, g2.id, &rec, &found));
+    CHECK(found);
+    CHECK(rec.point_count == 450);
+    for (u32 i = 0; i < board_chunk_count(rec.point_count); i++) {
+        sprawl_point chunk_points[CHUNK_POINTS_MAX];
+        RUN(&c, r, board_chunk_get(&b, g2.id, rec.point_count, i, chunk_points, &stored_count, &found));
+        CHECK(r == SprawlResult_OK);
+        CHECK(stored_count == saved_counts[i]);
+        CHECK(memcmp(chunk_points, chunks[i], stored_count * sizeof(sprawl_point)) == 0);
+    }
+
+    CHECK(sc.next_page == watermark);
+
+    sprawl_draw_gesture g3;    
+    r = board_draw_gesture_begin(&b, &g3, 0, cam, 0x0000, 1.0);
+    CHECK(r == SprawlResult_OK);
+
+    CHECK(append_batches(rng, &g3, samples, 450) == SprawlResult_OK);
+    CHECK(sc.next_page == watermark);
+
+}
+
 void test_board(u64 seed) {
     TIMED(test_tile_math());
     TIMED(test_board_chunk_boundaries(&seed));
@@ -1330,4 +1886,5 @@ void test_board(u64 seed) {
     TIMED(test_board_random(&seed));
     TIMED(test_board_io_error(&seed));
     TIMED(test_board_view_query(&seed));
+    TIMED(test_board_gesture(&seed));
 }

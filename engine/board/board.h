@@ -6,6 +6,7 @@
 #include "freelist.h"
 #include "profile.h"
 #include "result.h"
+#include "scratch.h"
 #include "sprawl_types.h"
 #include "store.h"
 #include "tile_math.h"
@@ -35,8 +36,10 @@
 #define CHUNK_SEGMENTS_MAX (CHUNK_POINTS_MAX - 3)
 _Static_assert(CHUNK_POINTS_MAX >= 4, "chunk must hold at least 1 segment and 2 extra curve control points");
 
-#define BoardTable_Spatial DOC_TABLE_COUNT
-#define BOARD_TABLE_COUNT (DOC_TABLE_COUNT + 1)
+enum {
+    BoardTable_Spatial = DOC_TABLE_COUNT,
+    BOARD_TABLE_COUNT,
+};
 _Static_assert(BOARD_TABLE_COUNT <= STORE_TABLES_MAX, "store table count must hold all tables");
 
 /**
@@ -68,6 +71,26 @@ _Static_assert(BOARD_OP_SLOTS_MAX <= BOARD_CACHE_SLOTS, "cache must hold a worst
 #define SPK_OFFSET_CELLX 18
 #define SPK_OFFSET_STROKEID 34
 #define SPK_OFFSET_CHUNKIDX 50
+
+
+#define GESTURE_CHUNK_KEY_SIZE_BYTES (DOC_ID_SIZE + 4) // doc_id + chunk_index
+enum {
+    ScratchTable_GestureChunks = 0,
+    SCRATCH_TABLE_COUNT,
+};
+_Static_assert(SCRATCH_TABLE_COUNT <= SCRATCH_TABLES_MAX, "scratch table count must hold all scratch tables");
+
+enum {
+    GestureState_Idle = 0,
+    GestureState_Drawing,
+    GestureState_FlushPending,
+    GestureState_Begin,
+    GestureState_Chunk,
+    GestureState_Finish,
+    GestureState_Cleanup,
+    GestureState_Cancel,
+    GestureState_Done,
+};
 
 enum {
     BoardStep_StrokeChunk = DocStep_Count,
@@ -145,7 +168,61 @@ typedef struct {
 } sprawl_spatial_key;
 
 typedef struct {
+    f64 center_x;
+    f64 center_y;
+    f64 zoom;
+    f64 width_px;
+    f64 height_px;
+} sprawl_camera;
+
+typedef struct {
+    // gesture state
+    u8 state;
+    sprawl_id id;
+    sprawl_dot dot;
+    bool committed;
+   
+    // camera state
+    sprawl_tile center_x;
+    sprawl_tile center_y;
+    f64 center_fx;
+    f64 center_fy;
+    f64 half_w_px;
+    f64 half_h_px;
+    f64 inv_q;
+
+    // origin point
+    f64 p0_px_x; // screen-space pixel
+    f64 p0_px_y;
+    f64 p0_frac_x; // anchor-space tile fraction
+    f64 p0_frac_y;
+
+    // stroke attributes
+    sprawl_anchor anchor;
+    u32 color;
+    f32 radius;
+    f32 min_dist;
+    sprawl_bounds bounds;
+
+    // point streaming buffer
+    u32 point_count;
+    u32 sealed_chunks;
+    sprawl_point tail[CHUNK_POINTS_MAX];
+    u32 tail_len;
+    sprawl_point pending;
+    bool has_pending;
+
+    // resumability state
+    sprawl_stroke_record rec;
+    u32 commit_chunk;
+    sprawl_point staged_chunk[CHUNK_POINTS_MAX];
+    bool has_staged_chunk;
+    u32 cleanup_chunk;
+} sprawl_draw_gesture;
+
+typedef struct {
     sprawl_doc *d;
+    sprawl_scratch *sc;
 } sprawl_board;
 
 typedef enum {
@@ -167,7 +244,8 @@ typedef struct {
 } sprawl_draw_op;
 
 void board_tables(sprawl_table tables[BOARD_TABLE_COUNT]);
-void board_init(sprawl_board *b, sprawl_doc *doc);
+void board_scratch_tables(sprawl_table tables[SCRATCH_TABLE_COUNT]);
+void board_init(sprawl_board *b, sprawl_doc *doc, sprawl_scratch *scratch);
 
 u32 board_chunk_count(u32 point_count);
 u32 board_chunk_points_count(u32 point_count, u32 chunk_index);
@@ -190,4 +268,13 @@ SprawlResult board_draw_step(sprawl_board *b, sprawl_draw_op *op);
 
 SprawlResult board_view_query_init(sprawl_view_query *q, sprawl_view_bounds view, sprawl_chunk_ref *out, u32 cap);
 SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 max_seeks, bool *done_out);
+
+SprawlResult board_draw_gesture_begin(sprawl_board *b, sprawl_draw_gesture *g, u64 now_ms, sprawl_camera camera, u32 color, f32 radius_px);
+SprawlResult board_draw_gesture_append(sprawl_board *b, sprawl_draw_gesture *g, const sprawl_point *samples, u32 sample_count, u32 *consumed_out);
+
+bool board_draw_gesture_visible(const sprawl_draw_gesture *g, u32 *point_count_out, u32 *chunk_count_out);
+SprawlResult board_draw_gesture_chunk_get(sprawl_board *b, const sprawl_draw_gesture *g, u32 chunk_index, sprawl_point points_out[CHUNK_POINTS_MAX], u32 *stored_count_out);
+SprawlResult board_draw_gesture_cancel(sprawl_board *b, sprawl_draw_gesture *g);
+SprawlResult board_draw_gesture_commit(sprawl_board *b, sprawl_draw_gesture *g);
+
 #endif // SPRAWL_BOARD_H_

@@ -137,7 +137,6 @@ static inline bool i192_fits_i128(i192 w) {
     return w.w[2] == sign_extension;
 }
 
-
 static inline i192 i192_from_tile(sprawl_tile tile) {
     i192 tile192 = {
         .w = {
