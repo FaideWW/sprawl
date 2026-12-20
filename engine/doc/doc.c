@@ -62,6 +62,14 @@ sprawl_id doc_id_issue(sprawl_doc *d, u64 now_ms) {
     };
 }
 
+int sprawl_id_compare(sprawl_id a, sprawl_id b) {
+    if (a.hlc < b.hlc) return -1;
+    if (a.hlc > b.hlc) return 1;
+    if (a.writer < b.writer) return -1;
+    if (a.writer > b.writer) return 1;
+    return 0;
+}
+
 void doc_id_key_put(u8 out[DOC_ID_SIZE], sprawl_id id) {
     put_u64be(out, id.hlc);
     put_u64be(out+8, id.writer);

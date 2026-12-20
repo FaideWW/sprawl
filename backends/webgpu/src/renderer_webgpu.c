@@ -32,7 +32,6 @@ static struct {
     u32 point_buf_cap;
     WGPUBuffer stroke_buf;
     u32 stroke_buf_cap;
-    u64 storage_buffer_size_limit;
     int frames_in_flight;
     bool surface_stale;
 
@@ -181,10 +180,10 @@ static void bind_group(void) {
     bg_entries[0].size = sizeof(uniform_buffer);
     bg_entries[1].binding = 1;
     bg_entries[1].buffer = r.point_buf; 
-    bg_entries[1].size = sizeof(sprawl_point) * r.point_buf_cap;
+    bg_entries[1].size = (u64)sizeof(sprawl_point) * r.point_buf_cap;
     bg_entries[2].binding = 2;
     bg_entries[2].buffer = r.stroke_buf; 
-    bg_entries[2].size = sizeof(sprawl_rendered_stroke) * r.stroke_buf_cap;
+    bg_entries[2].size = (u64)sizeof(sprawl_rendered_stroke) * r.stroke_buf_cap;
 
     WGPUBindGroupDescriptor bg_desc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
     bg_desc.layout = bg_layout;
@@ -217,16 +216,16 @@ static void init_resources(void) {
     write_uniforms();
 
     WGPUBufferDescriptor point_buf_desc = WGPU_BUFFER_DESCRIPTOR_INIT;
-    point_buf_desc.size = sizeof(sprawl_point) * r.point_buf_cap;
-    point_buf_desc.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst;
+    point_buf_desc.size = (u64)sizeof(sprawl_point) * r.point_buf_cap;
+    point_buf_desc.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
     point_buf_desc.label = (WGPUStringView){ "point storage buffer", WGPU_STRLEN };
     WGPUBuffer point_buf = wgpuDeviceCreateBuffer(r.device, &point_buf_desc);
     
     r.point_buf = point_buf;
 
     WGPUBufferDescriptor stroke_buf_desc = WGPU_BUFFER_DESCRIPTOR_INIT;
-    stroke_buf_desc.size = sizeof(sprawl_rendered_stroke) * r.stroke_buf_cap;
-    stroke_buf_desc.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst;
+    stroke_buf_desc.size = (u64)sizeof(sprawl_rendered_stroke) * r.stroke_buf_cap;
+    stroke_buf_desc.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
     stroke_buf_desc.label = (WGPUStringView){ "stroke storage buffer", WGPU_STRLEN };
     WGPUBuffer stroke_buf = wgpuDeviceCreateBuffer(r.device, &stroke_buf_desc);
     
@@ -397,12 +396,20 @@ static void handle_adapter_request(
         return;
 
     }
+
+    u64 point_bytes = r.point_buf_cap * (u64)sizeof(sprawl_point);
+    u64 stroke_bytes = r.stroke_buf_cap * (u64)sizeof(sprawl_rendered_stroke);
+    u64 needed_bytes = (point_bytes > stroke_bytes) ? point_bytes : stroke_bytes;
+
+    if (needed_bytes > adapterLimits.maxBufferSize || needed_bytes > adapterLimits.maxStorageBufferBindingSize) {
+        r.status = RendererStatus_Error;
+        log_error((WGPUStringView){"storage buffer size insufficient", WGPU_STRLEN});
+        return;
+    }
     
     WGPULimits deviceLimits = WGPU_LIMITS_INIT;
-    deviceLimits.maxBufferSize = adapterLimits.maxBufferSize;
-    deviceLimits.maxStorageBufferBindingSize = adapterLimits.maxStorageBufferBindingSize;
-
-    r.storage_buffer_size_limit = deviceLimits.maxStorageBufferBindingSize < deviceLimits.maxBufferSize ? deviceLimits.maxStorageBufferBindingSize : deviceLimits.maxBufferSize;
+    deviceLimits.maxBufferSize = needed_bytes;
+    deviceLimits.maxStorageBufferBindingSize = needed_bytes;
 
     device_desc.requiredLimits = &deviceLimits;
     device_desc.defaultQueue.label = (WGPUStringView){ "test queue", WGPU_STRLEN };
@@ -428,13 +435,17 @@ static void request_adapter(void) {
     wgpuInstanceRequestAdapter(r.instance, &options, cb);
 }
 
-void renderer_init(const void *target, u32 width, u32 height) {
+void renderer_init(const void *target, u32 width, u32 height, u32 point_cap, u32 stroke_cap) {
+    CHECK(target != NULL);
+    CHECK(point_cap > 0);
+    CHECK(stroke_cap > 0);
+
     r.status = RendererStatus_Uninitialized;
     r.width = width;
     r.height = height;
 
-    r.point_buf_cap = 4096;
-    r.stroke_buf_cap = 4096;
+    r.point_buf_cap = point_cap;
+    r.stroke_buf_cap = stroke_cap;
 
     WGPUInstanceDescriptor desc = WGPU_INSTANCE_DESCRIPTOR_INIT;
 
@@ -480,68 +491,13 @@ void renderer_resize(u32 w, u32 h) {
     r.surface_stale = true;
 }
 
-static bool grow_and_copy_point_buffer(u32 requested_points) {
-    u64 old_size = r.point_buf_cap * sizeof(sprawl_point);
-    u32 cap = r.point_buf_cap;
-    while (cap < requested_points) {
-        cap *= 2;
-        if ((u64)cap * sizeof(sprawl_point) > r.storage_buffer_size_limit) {
-            log_error((WGPUStringView) { "requested point buffer size exceeds device limits", WGPU_STRLEN });
-            r.status = RendererStatus_Error;
-            return false;
-        }
-    } 
-    
-    WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
-    desc.size = sizeof(sprawl_point) * cap;
-    desc.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst;
-    WGPUBuffer bigger = wgpuDeviceCreateBuffer(r.device, &desc);
- 
-    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(r.device, NULL);
-    wgpuCommandEncoderCopyBufferToBuffer(enc, r.point_buf, 0, bigger, 0, old_size);
-    WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, NULL);
-    wgpuQueueSubmit(r.queue, 1, &cmd);
-    wgpuCommandBufferRelease(cmd);
-    wgpuCommandEncoderRelease(enc);
-    wgpuBufferDestroy(r.point_buf);
-    wgpuBufferRelease(r.point_buf);
-
-    r.point_buf = bigger;
-    r.point_buf_cap = cap;
-    bind_group();
-    return true;
-}
-
-static bool grow_stroke_buffer(u32 requested_strokes) {
-    u32 cap = r.stroke_buf_cap;
-    while (cap < requested_strokes) {
-        cap *= 2; 
-        if ((u64)cap * sizeof(sprawl_rendered_stroke) > r.storage_buffer_size_limit) {
-            log_error((WGPUStringView) { "requested stroke buffer size exceeds device limits", WGPU_STRLEN });
-            r.status = RendererStatus_Error;
-            return false;
-        }
-    }
-    
-    WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
-    desc.size = sizeof(sprawl_rendered_stroke) * cap;
-    desc.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst;
-    WGPUBuffer bigger = wgpuDeviceCreateBuffer(r.device, &desc);
-    wgpuBufferDestroy(r.stroke_buf);
-    wgpuBufferRelease(r.stroke_buf);
-
-    r.stroke_buf = bigger;
-    r.stroke_buf_cap = cap;
-    bind_group();
-    return true;
-}
-
 int renderer_upload_points(const sprawl_point *points, u32 first, u32 count) {
     if (r.status != RendererStatus_Ready) return 1;
-    if (first + count > r.point_buf_cap) { 
-        if (!grow_and_copy_point_buffer(first + count)) return 1;
-    }
-    wgpuQueueWriteBuffer(r.queue, r.point_buf, first * sizeof(sprawl_point), points, count * sizeof(sprawl_point));
+    if (count == 0) return 0;
+    CHECK(points != NULL);
+    CHECK(count <= r.point_buf_cap);
+    CHECK(first <= r.point_buf_cap - count);
+    wgpuQueueWriteBuffer(r.queue, r.point_buf, first * (u64)sizeof(sprawl_point), points, count * (u64)sizeof(sprawl_point));
     return 0;
 }
 
@@ -555,11 +511,18 @@ bool renderer_can_frame(void) {
 
 int renderer_frame(const sprawl_rendered_stroke *strokes, u32 count, const f32 clear_rgba[4]) {
     if (!renderer_can_frame()) return -1;
-
-    if (count > r.stroke_buf_cap) {
-        if (!grow_stroke_buffer(count)) return -1;
+    
+    if (count > 0) CHECK(strokes != NULL);
+    CHECK(clear_rgba != NULL);
+    CHECK(count <= r.stroke_buf_cap);
+    for (u32 i = 0; i < count; i++) {
+        CHECK(strokes[i].points_count >= 4);
+        CHECK(strokes[i].subdivisions > 0);
+        CHECK((strokes[i].points_count - 3) <= UINT32_MAX / strokes[i].subdivisions);
+        CHECK(strokes[i].points_count <= r.point_buf_cap);
+        CHECK(strokes[i].first_point <= r.point_buf_cap - strokes[i].points_count);
     }
-    if (count > 0) wgpuQueueWriteBuffer(r.queue, r.stroke_buf, 0, strokes, count * sizeof(sprawl_rendered_stroke));
+    if (count > 0) wgpuQueueWriteBuffer(r.queue, r.stroke_buf, 0, strokes, count * (u64)sizeof(sprawl_rendered_stroke));
 
     if (r.surface_stale) {
         write_uniforms();
@@ -614,12 +577,7 @@ int renderer_frame(const sprawl_rendered_stroke *strokes, u32 count, const f32 c
 
     for (u32 i = 0; i < count; i++) {
         const sprawl_rendered_stroke *s = &strokes[i];
-        if (s->points_count < 2) continue; 
-        wgpuRenderPassEncoderDraw(render_pass, 
-                                  4, 
-                                  (s->points_count - 1) * s->subdivisions, 
-                                  i * 4, 
-                                  s->first_point);
+        wgpuRenderPassEncoderDraw(render_pass, 4, (s->points_count - 3) * s->subdivisions, i * 4, 0);
     }
 
     wgpuRenderPassEncoderEnd(render_pass);
@@ -723,6 +681,10 @@ static void teardown(void) {
     r.frames_in_flight = 0;
     r.ts_readback_pending = false;
     r.has_gpu_time = false;
+}
+
+u32 renderer_generation(void) {
+    return r.generation;
 }
 
 void renderer_reinit(void) {

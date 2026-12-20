@@ -1,14 +1,13 @@
 #include <emscripten.h>
 #include <inttypes.h>
-#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
-#include "bytes.h"
 #include "io.h"
 #include "opfs.h"
 #include "page_cache.h"
 #include "profile.h"
+#include "render_cache.h"
 #include "renderer.h"
 #include "result.h"
 #include "sprawl_types.h"
@@ -23,11 +22,6 @@ _Noreturn void sprawl_panic(const char *file, int line, const char *cond) {
     __builtin_trap();
 }
 
-#define SRGB_LINEAR_CUTOFF 0.04045f 
-#define SRGB_SLOPE 12.92f
-#define SRGB_GAMMA 2.4f
-#define SRGB_OFFSET 0.055f
-
 static u8 cache_pages[DOC_CACHE_SLOTS][PAGE_SIZE_BYTES];
 static sprawl_cache_slot cache_slots[DOC_CACHE_SLOTS];
 static sprawl_io_completion completions[DOC_CACHE_SLOTS + 2];
@@ -39,10 +33,6 @@ static u8 random_buf[16];
 static u8 doc_id[16];
 
 static f32 clear[4];
-
-static f32 srgb_to_linear(f32 color) {
-    return color <= SRGB_LINEAR_CUTOFF ? color / SRGB_SLOPE : powf((color + (SRGB_OFFSET)) / (1.0f + SRGB_OFFSET), SRGB_GAMMA);
-}
 
 #define RENDERER_RETRY_COUNT 6
 static const double renderer_retry_delay_ms[RENDERER_RETRY_COUNT] = { 0, 5000, 15000, 30000, 60000, 120000 };
@@ -61,12 +51,8 @@ static u32 frames_presented;
 
 void engine_init(u32 w, u32 h);
 void engine_init(u32 w, u32 h) {
-    renderer_init("#canvas", w, h);
-
-    clear[0] = srgb_to_linear((f32)0x22 / (f32)255.0);
-    clear[1] = srgb_to_linear((f32)0x22 / (f32)255.0);
-    clear[2] = srgb_to_linear((f32)0x22 / (f32)255.0);
-    clear[3] = 1.0;
+    renderer_init("#canvas", w, h, RENDER_POINTS_MAX, RENDER_STROKES_MAX);
+    srgb_to_linear(0x222222FFu, clear);
 }
 
 void engine_resize(u32 w, u32 h);

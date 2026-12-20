@@ -887,14 +887,8 @@ static void test_board_corrupt_load(u64 *rng) {
     CHECK(r == SprawlResult_Corrupt);
 }
 
-static int chunk_ref_compare(sprawl_chunk_ref ref1, sprawl_chunk_ref ref2) {
-    if (ref1.stroke_id.hlc < ref2.stroke_id.hlc) return -1;
-    if (ref1.stroke_id.hlc > ref2.stroke_id.hlc) return 1;
-    if (ref1.stroke_id.writer < ref2.stroke_id.writer) return -1;
-    if (ref1.stroke_id.writer > ref2.stroke_id.writer) return 1;
-    if (ref1.chunk_index < ref2.chunk_index) return -1;
-    if (ref1.chunk_index > ref2.chunk_index) return 1;
-    return 0;
+static bool sprawl_id_eq(sprawl_id id1, sprawl_id id2) {
+    return sprawl_id_compare(id1, id2) == 0;
 }
 
 static void check_view_query(sprawl_view_query q, sprawl_view_bounds view, sprawl_chunk_ref *out) {
@@ -904,7 +898,7 @@ static void check_view_query(sprawl_view_query q, sprawl_view_bounds view, spraw
 
         bool matched = false;
         for (u32 j = 0; j < model_count; j++) {
-            if (model[j].id.hlc == out[i].stroke_id.hlc && model[j].id.writer == out[i].stroke_id.writer) {
+            if (sprawl_id_eq(model[j].id, out[i].stroke_id)) {
                 u32 chunk_count = board_chunk_count(model[j].point_count);
                 if (out[i].chunk_index < chunk_count) {
                     matched = true;
@@ -1453,10 +1447,6 @@ static sprawl_view_query query_view(sprawl_view_bounds view, sprawl_chunk_ref *o
     CHECK(r == SprawlResult_OK);
     CHECK(q.state == SprawlViewQueryState_Done);
     return q;
-}
-
-static bool sprawl_id_eq(sprawl_id id1, sprawl_id id2) {
-    return (id1.hlc == id2.hlc && id1.writer == id2.writer);
 }
 
 static void test_board_view_query(u64 *rng) {

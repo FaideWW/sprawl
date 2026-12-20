@@ -83,7 +83,7 @@ static void fresh(u64 *rng) {
 
 static u32 model_find_by_id(sprawl_id id) {
     for (u32 i = 0; i < model_count; i++) {
-        if (model[i].id.hlc == id.hlc && model[i].id.writer == id.writer) return i;
+        if (sprawl_id_compare(model[i].id, id) == 0) return i;
     }
     CHECK(false);
 }

@@ -256,6 +256,9 @@ sprawl_spatial_key board_spatial_key_get(const u8 key_bytes[SPATIAL_KEY_SIZE_BYT
 void board_spatial_value_put(u8 out[SPATIAL_VALUE_SIZE_BYTES], sprawl_bounds v);
 sprawl_bounds board_spatial_value_get(const u8 value_bytes[SPATIAL_VALUE_SIZE_BYTES]);
 
+int chunk_ref_compare(sprawl_chunk_ref ref1, sprawl_chunk_ref ref2);
+bool camera_validate(const sprawl_camera camera);
+
 SprawlResult board_stroke_begin(sprawl_board *b, sprawl_id id, const sprawl_stroke_record *rec);
 SprawlResult board_stroke_chunk(sprawl_board *b, sprawl_id id, const sprawl_stroke_record *rec, u32 chunk_index, const sprawl_point *chunk_points, u32 stored_count);
 SprawlResult board_stroke_finish(sprawl_board *b, sprawl_id id, sprawl_dot *dot_out);

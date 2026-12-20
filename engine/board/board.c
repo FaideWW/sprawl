@@ -276,6 +276,16 @@ sprawl_bounds board_spatial_value_get(const u8 value_bytes[SPATIAL_VALUE_SIZE_BY
     return bounds;
 }
 
+int chunk_ref_compare(sprawl_chunk_ref ref1, sprawl_chunk_ref ref2) {
+    if (ref1.stroke_id.hlc < ref2.stroke_id.hlc) return -1;
+    if (ref1.stroke_id.hlc > ref2.stroke_id.hlc) return 1;
+    if (ref1.stroke_id.writer < ref2.stroke_id.writer) return -1;
+    if (ref1.stroke_id.writer > ref2.stroke_id.writer) return 1;
+    if (ref1.chunk_index < ref2.chunk_index) return -1;
+    if (ref1.chunk_index > ref2.chunk_index) return 1;
+    return 0;
+}
+
 SprawlResult board_stroke_begin(sprawl_board *b, sprawl_id id, const sprawl_stroke_record *rec) {
     if (id.hlc == 0 || id.writer == 0) return SprawlResult_Invalid;
 
@@ -631,24 +641,14 @@ SprawlResult board_view_query_init(sprawl_view_query *q, sprawl_view_bounds view
 #define HEAPSORT_CHILDRIGHT(i) (2*(i)+2)
 #define HEAPSORT_PARENT(i) (((i)-1)/2)
 
-static inline int ref_compare(sprawl_chunk_ref a, sprawl_chunk_ref b) {
-    if (a.stroke_id.hlc < b.stroke_id.hlc) return -1;
-    if (a.stroke_id.hlc > b.stroke_id.hlc) return 1;
-    if (a.stroke_id.writer < b.stroke_id.writer) return -1;
-    if (a.stroke_id.writer > b.stroke_id.writer) return 1;
-    if (a.chunk_index < b.chunk_index) return -1;
-    if (a.chunk_index > b.chunk_index) return 1;
-    return 0;
-}
-
 static void ref_sort_siftdown(sprawl_chunk_ref *arr, u32 root, u32 end) {
     while (HEAPSORT_CHILDLEFT(root) < end) {
         u32 child = HEAPSORT_CHILDLEFT(root);
-        if (child + 1 < end && ref_compare(arr[child], arr[child+1]) < 0) {
+        if (child + 1 < end && chunk_ref_compare(arr[child], arr[child+1]) < 0) {
             child = child + 1;
         }
 
-        if (ref_compare(arr[root], arr[child]) < 0) {
+        if (chunk_ref_compare(arr[root], arr[child]) < 0) {
             sprawl_chunk_ref tmp = arr[root];
             arr[root] = arr[child];
             arr[child] = tmp;
@@ -914,7 +914,7 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
         } 
         if (q->state == SprawlViewQueryState_CheckVisible) {
             bool visible_out; 
-            if (q->has_vis_cache && q->vis_id.hlc == q->cand_id.hlc && q->vis_id.writer == q->cand_id.writer) {
+            if (q->has_vis_cache && sprawl_id_compare(q->vis_id, q->cand_id) == 0) {
                 visible_out = q->vis_val;
             } else {
                 q->has_vis_cache = false;
@@ -955,9 +955,9 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
     return SprawlResult_OK;
 }
 
-static bool camera_validate(const sprawl_camera camera) {
+bool camera_validate(const sprawl_camera camera) {
     if (!__builtin_isfinite(camera.center_x) || !__builtin_isfinite(camera.center_y)) return false;
-    if (!__builtin_isfinite(camera.zoom) || camera.zoom <= 0.0) return false;
+    if (!__builtin_isfinite(camera.zoom) || camera.zoom < DBL_MIN) return false;
     i32 scale_l = f64_floor_log2(camera.zoom);
     if (scale_l < -64 || scale_l > 64) return false;
     if (!__builtin_isfinite(camera.width_px) || camera.width_px <= 0) return false;
@@ -994,7 +994,7 @@ SprawlResult board_draw_gesture_begin(sprawl_board *b, sprawl_draw_gesture *g, u
     return SprawlResult_OK;
 }
 
-static void chunk_put(u8 out[CHUNK_SIZE_BYTES], const sprawl_point chunk[CHUNK_POINTS_MAX]) {
+static void chunk_value_put(u8 out[CHUNK_SIZE_BYTES], const sprawl_point chunk[CHUNK_POINTS_MAX]) {
     for (u32 j = 0; j < CHUNK_POINTS_MAX; j++) {
         u8 *p = out + j * sizeof(sprawl_point);
         put_f32le(p, chunk[j].x);
@@ -1003,7 +1003,7 @@ static void chunk_put(u8 out[CHUNK_SIZE_BYTES], const sprawl_point chunk[CHUNK_P
     }
 }
 
-static void chunk_get(const u8 bytes[CHUNK_SIZE_BYTES], sprawl_point chunk_out[CHUNK_POINTS_MAX]) {
+static void chunk_value_get(const u8 bytes[CHUNK_SIZE_BYTES], sprawl_point chunk_out[CHUNK_POINTS_MAX]) {
     for (u32 j = 0; j < CHUNK_POINTS_MAX; j++) {
         const u8 *p = bytes + j * sizeof(sprawl_point);
         chunk_out[j].x = get_f32le(p);
@@ -1043,7 +1043,7 @@ static SprawlResult gesture_accept_point(sprawl_board *b, sprawl_draw_gesture *g
         doc_id_key_put(key, g->id);
         put_u32be(key + DOC_ID_SIZE, g->sealed_chunks);
         u8 chunk_bytes[CHUNK_SIZE_BYTES] = {0};
-        chunk_put(chunk_bytes, chunk);
+        chunk_value_put(chunk_bytes, chunk);
         SprawlResult r = scratch_put(b->sc, ScratchTable_GestureChunks, key, chunk_bytes);
         if (r != SprawlResult_OK) return r;
 
@@ -1156,7 +1156,7 @@ SprawlResult board_draw_gesture_chunk_get(sprawl_board *b, const sprawl_draw_ges
         r = scratch_get(b->sc, ScratchTable_GestureChunks, key, value, &found);
         if (r != SprawlResult_OK) return r;
         if (!found) return SprawlResult_Corrupt;
-        chunk_get(value, points_out);
+        chunk_value_get(value, points_out);
         if (!chunk_validate(preview_points_count, chunk_index, points_out, CHUNK_POINTS_MAX)) return SprawlResult_Corrupt;
         *stored_count_out = CHUNK_POINTS_MAX;
     } else {
@@ -1306,7 +1306,7 @@ SprawlResult board_draw_gesture_commit(sprawl_board *b, sprawl_draw_gesture *g) 
                     r = scratch_get(b->sc, ScratchTable_GestureChunks, key, chunk_bytes, &found);
                     if (r != SprawlResult_OK) return r;
                     if (!found) return SprawlResult_Corrupt;
-                    chunk_get(chunk_bytes, g->staged_chunk);
+                    chunk_value_get(chunk_bytes, g->staged_chunk);
                     if (!chunk_validate(g->point_count, g->commit_chunk, g->staged_chunk, board_chunk_points_count(g->point_count, g->commit_chunk))) return SprawlResult_Corrupt;
                 } else {
                     gesture_chunk_from_tail(g, g->staged_chunk);

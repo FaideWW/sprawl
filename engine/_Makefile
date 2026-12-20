@@ -79,13 +79,13 @@ OBJ_DIR := $(BUILD_DIR)/obj
 GEN_DIR := $(BUILD_DIR)/gen
 WASM := $(OUT)/engine-wasm.js
 
-EMCCFLAGS := -O2 -Iinclude -Isrc -std=c11 -Wall -Wextra
+EMCCFLAGS := -O2 -I../legacy/engine/include -Iinclude -Isrc -std=c11 -Wall -Wextra
 LDFLAGS := -sALLOW_MEMORY_GROWTH -sMODULARIZE -sEXPORT_ES6 -sIGNORE_MISSING_MAIN -sENVIRONMENT=web -sFILESYSTEM=0 -sEXPORTED_FUNCTIONS=$(EXPORTS) -sEXPORTED_RUNTIME_METHODS=$(RUNTIME_EXPORTS)
 
 
 SOURCES := $(shell find $(SRC_DIR) -type f -name '*.c')
 
-BACKEND_DIR := ../backends/webgpu
+BACKEND_DIR := ../legacy/backends/webgpu
 BACKEND_OBJ := $(patsubst $(BACKEND_DIR)/%.c,$(OBJ_DIR)/backend/%.c.o,$(wildcard $(BACKEND_DIR)/src/*.c))
 CFLAGS_BACKEND := --use-port=emdawnwebgpu 
 LDFLAGS += --use-port=emdawnwebgpu

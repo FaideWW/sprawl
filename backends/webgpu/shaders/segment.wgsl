@@ -17,6 +17,7 @@ struct Stroke {
     first_point: u32,
     points_count: u32,
     subdivisions: u32,
+    _pad: u32,
 }
 
 const MIN_RADIUS = 0.5;
@@ -79,15 +80,13 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut
     let fade = min(s.radius / MIN_RADIUS, 1.0);
 
     // local_instance = span * subdivisions + sub_segment
-    let local_instance = ii - s.first_point;
-    let j = local_instance % s.subdivisions;
+    let seg = ii / s.subdivisions;
+    let j = ii % s.subdivisions;
 
-    let i1 = s.first_point + local_instance / s.subdivisions;
-    let i2 = i1 + 1u;
-
-    let i0 = max(i1, s.first_point + 1u) - 1u;
-    let last = s.first_point + s.points_count - 1u;
-    let i3 = min(i2 + 1u, last);
+    let i0 = s.first_point + seg;
+    let i1 = s.first_point + seg + 1u;
+    let i2 = s.first_point + seg + 2u;
+    let i3 = s.first_point + seg + 3u;
 
     let u0 = f32(j) / f32(s.subdivisions);
     let u1 = f32(j + 1u) / f32(s.subdivisions);

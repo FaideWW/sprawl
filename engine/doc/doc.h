@@ -57,6 +57,8 @@ void doc_init(sprawl_doc *d, sprawl_store *s, u64 writer);
 
 sprawl_id doc_id_issue(sprawl_doc *d, u64 now_ms);
 
+int sprawl_id_compare(sprawl_id a, sprawl_id b);
+
 void doc_id_key_put(u8 out[DOC_ID_SIZE], sprawl_id id);
 sprawl_id doc_id_key_get(const u8 in[DOC_ID_SIZE]);
 void doc_id_value_put(u8 out[DOC_ID_SIZE], sprawl_id id);
