@@ -8,7 +8,7 @@
 
 _Noreturn void sprawl_panic(const char *file, int line, const char *cond) {
     fprintf(stderr, "%s:%d: CHECK failed: %s\n", file, line, cond);
-    abort();
+    _Exit(1);
 }
 
 int main (int argc, char **argv) {

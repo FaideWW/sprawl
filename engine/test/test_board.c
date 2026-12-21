@@ -23,9 +23,6 @@
 #define CHUNKS_MAX 8
 #define WRITERS_MAX 256
 
-#define RUN2(c1, c2, r, expr) \
-    while (((r) = (expr)) == SprawlResult_Pending) { CHECK((c1)->in_flight > 0 || (c2)->in_flight > 0); if ((c1)->in_flight > 0) { cache_poll(c1); } if ((c2)->in_flight > 0) {cache_poll(c2); } }
-
 // fixtures
 static u8 pages[BOARD_CACHE_SLOTS][PAGE_SIZE_BYTES];
 static sprawl_cache_slot slots[BOARD_CACHE_SLOTS];

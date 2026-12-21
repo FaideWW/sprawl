@@ -58,7 +58,7 @@ static bool anchor_to_screen(sprawl_anchor anchor, sprawl_camera camera, f32 rad
 }
 
 
-void render_cache_init(sprawl_render_cache *rc, sprawl_render_cache_cfg cfg) {
+void render_cache_init(sprawl_render_cache *rc, sprawl_render_cache_config cfg) {
     CHECK(rc != NULL);
     CHECK(cfg.slots != NULL);
     CHECK(cfg.buckets != NULL);
@@ -109,7 +109,7 @@ static u32 bucket_find_slot(sprawl_render_cache *rc, sprawl_chunk_ref key) {
     u32 home = hash & (rc->bucket_count-1);
     for (u32 i = 0; i < rc->bucket_count; i++) {
         u32 index = (home + i) & (rc->bucket_count-1);
-        bucket_entry entry = rc->buckets[index];
+        sprawl_render_cache_bucket_entry entry = rc->buckets[index];
 
         if (entry.value == UINT32_MAX || chunk_ref_compare(entry.key, key) == 0) return index;
     }
@@ -270,65 +270,15 @@ static bool evict_and_upload(sprawl_render_cache *rc, const sprawl_point *chunk_
     return true;
 }
 
-SprawlResult render_cache_prepare(sprawl_render_cache *rc, 
-                                  sprawl_board *b, 
-                                  const sprawl_render_frame_args *args,
-                                  sprawl_render_frame_info *info_out) {
-    CHECK(rc != NULL);
-    CHECK(b != NULL);
-    CHECK(args != NULL);
-    CHECK(info_out != NULL);
-    if (args->visible_count > 0) CHECK(args->visible_chunks != NULL);
-    if (args->draws_cap > 0) CHECK(args->draws_out != NULL);
-    if (!camera_validate(args->camera)) return SprawlResult_Invalid;
-    memset(info_out, 0, sizeof(sprawl_render_frame_info));
-
-    // first-frame (or device reinit) setup
-    if (!rc->has_gpu_gen || rc->last_seen_generation != args->renderer_gen) {
-        rc->has_gpu_gen = true;
-        rc->last_seen_generation = args->renderer_gen;
-        rc->hand = 0;
-
-        for (u32 i = 0; i < rc->slot_count; i++)         {
-            rc->slots[i].occupied = false; 
-            rc->slots[i].referenced = false;
-            rc->slots[i].used_frame = 0;
-        }
-        for (u32 i = 0; i < rc->bucket_count; i++)       rc->buckets[i].value = UINT32_MAX;
-        for (u32 i = 0; i < rc->preview_slot_count; i++) rc->preview_slots[i].chunk_index = UINT32_MAX;
-    }
-
-    rc->frame_id++;
-    u64 bytes_uploaded = 0;
-   
-    // resume in-flight fetches
-    SprawlResult r = SprawlResult_OK;
-    // retry pending fetches
-    if (rc->doc_fetch_state != RCDocFetch_None) {
-        sprawl_point chunk_points[CHUNK_POINTS_MAX];
-        u32 stored_count;
-        r = step_doc_fetch(rc, b, chunk_points, &stored_count);
-        if (r == SprawlResult_Pending) {
-            info_out->pending = true;
-        } else if (r != SprawlResult_OK) {
-            return r;
-        } else if (bucket_lookup(rc, rc->fetch_ref) == UINT32_MAX) {
-            if (bytes_uploaded + stored_count * sizeof(sprawl_point) > args->upload_budget_bytes) {
-                // byte budget exceeded
-                info_out->pending = true;
-            } else {
-                u32 slot_idx;
-                if (!evict_and_upload(rc, chunk_points, stored_count, false, &slot_idx)) {
-                    info_out->pending = true;
-                } else {
-                    bytes_uploaded += stored_count * sizeof(sprawl_point);
-                }
-            }
-        }
-    }
-
+static SprawlResult prepare_committed(sprawl_render_cache *rc, 
+                                      sprawl_board *b, 
+                                      const sprawl_render_frame_args *args,
+                                      u32 commit_draw_cap,
+                                      sprawl_render_frame_info *info_out,
+                                      u64 *bytes_uploaded) {
     bool doc_fetch_available = !info_out->pending && (b->d->s->state == StoreState_Ready) && (b->d->step == DocStep_None);
     u32 slots_used_this_frame = 0;
+    SprawlResult r;
 
     // walk visible chunks and build draw calls
     for (u32 i = 0; i < args->visible_count; i++) {
@@ -354,7 +304,7 @@ SprawlResult render_cache_prepare(sprawl_render_cache *rc,
                 continue;
             }
 
-            if (bytes_uploaded + (4 * sizeof(sprawl_point)) > args->upload_budget_bytes) {
+            if (*bytes_uploaded + (4 * sizeof(sprawl_point)) > args->upload_budget_bytes) {
                 // over upload budget
                 info_out->pending = true;
                 doc_fetch_available = false;
@@ -364,7 +314,7 @@ SprawlResult render_cache_prepare(sprawl_render_cache *rc,
             rc->fetch_ref = args->visible_chunks[i];
             if (rc->has_last_rec && sprawl_id_compare(rc->last_rec_id, args->visible_chunks[i].stroke_id) == 0) {
                 if (args->visible_chunks[i].chunk_index >= board_chunk_count(rc->last_rec.point_count)) return SprawlResult_Corrupt;
-                if (bytes_uploaded + (board_chunk_points_count(rc->last_rec.point_count, args->visible_chunks[i].chunk_index) * sizeof(sprawl_point)) > args->upload_budget_bytes) {
+                if (*bytes_uploaded + (board_chunk_points_count(rc->last_rec.point_count, args->visible_chunks[i].chunk_index) * sizeof(sprawl_point)) > args->upload_budget_bytes) {
                     info_out->pending = true;
                     doc_fetch_available = false;
                     continue;
@@ -384,38 +334,38 @@ SprawlResult render_cache_prepare(sprawl_render_cache *rc,
                 continue;
             } 
             if (r != SprawlResult_OK) return r;
-            if (bytes_uploaded + (stored_count * sizeof(sprawl_point)) > args->upload_budget_bytes || !evict_and_upload(rc, chunk_points, stored_count, true, &slot_idx)) {
+            if (*bytes_uploaded + (stored_count * sizeof(sprawl_point)) > args->upload_budget_bytes || !evict_and_upload(rc, chunk_points, stored_count, true, &slot_idx)) {
                 info_out->pending = true;
                 doc_fetch_available = false;
                 continue;
             }
 
-            bytes_uploaded += stored_count * sizeof(sprawl_point);
+            *bytes_uploaded += stored_count * sizeof(sprawl_point);
             slots_used_this_frame++;
         }
 
         sprawl_render_cache_slot s = rc->slots[slot_idx];
         sprawl_rendered_stroke stroke;
         if (emit_draw(s.anchor, args->camera, s.color, s.radius, slot_idx * CHUNK_POINTS_MAX, s.stored_count, s.max_dd, &stroke)) {
-            if (info_out->draw_count == args->draws_cap) {
+            if (info_out->draw_count == commit_draw_cap) {
                 info_out->incomplete = true;
             }
-            if (info_out->draw_count < args->draws_cap) {
+            if (info_out->draw_count < commit_draw_cap) {
                 args->draws_out[info_out->draw_count++] = stroke;
             } 
         }   
 
     }
 
-    // gesture preview
-    u32 preview_points;
-    u32 preview_chunks;
-    if (args->gesture == NULL || !board_draw_gesture_visible(args->gesture, &preview_points, &preview_chunks)) {
-        CHECK(!rc->preview_fetching);
-        rc->has_preview = false;
-        return SprawlResult_OK;
-    }
+    return SprawlResult_OK;
+}
 
+static SprawlResult prepare_preview(sprawl_render_cache *rc, 
+                                    sprawl_board *b, 
+                                    const sprawl_render_frame_args *args,
+                                    u32 preview_chunks,
+                                    u32 preview_draw_cap,
+                                    sprawl_render_frame_info *info_out) {
     CHECK(b->sc != NULL);
 
     if (!rc->has_preview || sprawl_id_compare(rc->preview_id, args->gesture->id) != 0) {
@@ -429,12 +379,13 @@ SprawlResult render_cache_prepare(sprawl_render_cache *rc,
     }
 
     u32 first_chunk_index = 0;
-    if (preview_chunks > rc->preview_slot_count) {
+    if (preview_chunks > preview_draw_cap) {
         // if we overflow the ringbuffer, prefer newer chunks
-        first_chunk_index = preview_chunks - rc->preview_slot_count;
+        first_chunk_index = preview_chunks - preview_draw_cap;
         info_out->incomplete = true;
     }
 
+    SprawlResult r;
     bool scratch_fetch_available = b->sc->step == ScratchStep_None;
     if (rc->preview_fetching) {
         sprawl_point chunk_points[CHUNK_POINTS_MAX];
@@ -527,6 +478,88 @@ SprawlResult render_cache_prepare(sprawl_render_cache *rc,
                 args->draws_out[info_out->draw_count++] = stroke;
             } 
         }   
+    }
+
+    return SprawlResult_OK;
+}
+
+SprawlResult render_cache_prepare(sprawl_render_cache *rc, 
+                                  sprawl_board *b, 
+                                  const sprawl_render_frame_args *args,
+                                  sprawl_render_frame_info *info_out) {
+    CHECK(rc != NULL);
+    CHECK(b != NULL);
+    CHECK(args != NULL);
+    CHECK(info_out != NULL);
+    if (args->visible_count > 0) CHECK(args->visible_chunks != NULL);
+    if (args->draws_cap > 0) CHECK(args->draws_out != NULL);
+    if (!camera_validate(args->camera)) return SprawlResult_Invalid;
+    memset(info_out, 0, sizeof(sprawl_render_frame_info));
+
+    // first-frame (or device reinit) setup
+    if (!rc->has_gpu_gen || rc->last_seen_generation != args->renderer_gen) {
+        rc->has_gpu_gen = true;
+        rc->last_seen_generation = args->renderer_gen;
+        rc->hand = 0;
+
+        for (u32 i = 0; i < rc->slot_count; i++)         {
+            rc->slots[i].occupied = false; 
+            rc->slots[i].referenced = false;
+            rc->slots[i].used_frame = 0;
+        }
+        for (u32 i = 0; i < rc->bucket_count; i++)       rc->buckets[i].value = UINT32_MAX;
+        for (u32 i = 0; i < rc->preview_slot_count; i++) rc->preview_slots[i].chunk_index = UINT32_MAX;
+    }
+
+    rc->frame_id++;
+    u64 bytes_uploaded = 0;
+   
+    // resume in-flight fetches
+    SprawlResult r = SprawlResult_OK;
+    // retry pending fetches
+    if (rc->doc_fetch_state != RCDocFetch_None) {
+        sprawl_point chunk_points[CHUNK_POINTS_MAX];
+        u32 stored_count;
+        r = step_doc_fetch(rc, b, chunk_points, &stored_count);
+        if (r == SprawlResult_Pending) {
+            info_out->pending = true;
+        } else if (r != SprawlResult_OK) {
+            return r;
+        } else if (bucket_lookup(rc, rc->fetch_ref) == UINT32_MAX) {
+            if (bytes_uploaded + stored_count * sizeof(sprawl_point) > args->upload_budget_bytes) {
+                // byte budget exceeded
+                info_out->pending = true;
+            } else {
+                u32 slot_idx;
+                if (!evict_and_upload(rc, chunk_points, stored_count, false, &slot_idx)) {
+                    info_out->pending = true;
+                } else {
+                    bytes_uploaded += stored_count * sizeof(sprawl_point);
+                }
+            }
+        }
+    }
+
+    // compute the committed draw budget (preview chunks are prioritized for UX)
+
+    
+    u32 preview_points = 0;
+    u32 preview_chunks = 0;
+    bool gesture_visible = args->gesture != NULL && board_draw_gesture_visible(args->gesture, &preview_points, &preview_chunks);
+    if (!gesture_visible) {
+        CHECK(!rc->preview_fetching);
+        rc->has_preview = false;
+    }
+    u32 preview_cap = (rc->preview_slot_count < args->draws_cap) ? rc->preview_slot_count : args->draws_cap;
+    u32 preview_reserved_chunks = (preview_chunks <= preview_cap) ? preview_chunks : preview_cap;
+
+    u32 commit_cap = args->draws_cap - preview_reserved_chunks;
+    r = prepare_committed(rc, b, args, commit_cap, info_out, &bytes_uploaded);
+    if (r != SprawlResult_OK) return r;
+
+    if (gesture_visible) {
+        r = prepare_preview(rc, b, args, preview_chunks, preview_cap, info_out);
+        if (r != SprawlResult_OK) return r;
     }
 
     return SprawlResult_OK;

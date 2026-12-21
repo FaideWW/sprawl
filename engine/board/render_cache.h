@@ -3,12 +3,9 @@
 
 #include "board.h"
 #include "doc.h"
-#include "profile.h"
 #include "renderer.h"
 #include "result.h"
 #include "sprawl_types.h"
-
-#define HASH_TABLE_SLOTS (RENDER_CACHE_SLOTS * 2)
 
 enum {
     RCDocFetch_None = 0,
@@ -34,7 +31,7 @@ typedef struct {
 typedef struct {
     sprawl_chunk_ref key;
     u32 value;
-} bucket_entry;
+} sprawl_render_cache_bucket_entry;
 
 typedef struct {
     u32 chunk_index;
@@ -47,7 +44,7 @@ typedef struct {
     u32 slot_count;
     u32 hand; // cache clock
     
-    bucket_entry *buckets;
+    sprawl_render_cache_bucket_entry *buckets;
     u32 bucket_count;
 
     sprawl_render_preview_slot *preview_slots;
@@ -92,15 +89,15 @@ void srgb_to_linear(u32 srgb, f32 linear_out[4]);
 typedef struct {
     sprawl_render_cache_slot *slots;
     u32 slot_count;
-    bucket_entry *buckets;
+    sprawl_render_cache_bucket_entry *buckets;
     u32 bucket_count;
     sprawl_render_preview_slot *preview_slots;
     u32 preview_slot_count;
     void *upload_ctx;
     sprawl_render_cache_upload_fn upload;
-} sprawl_render_cache_cfg;
+} sprawl_render_cache_config;
 
-void render_cache_init(sprawl_render_cache *rc, sprawl_render_cache_cfg cfg);
+void render_cache_init(sprawl_render_cache *rc, sprawl_render_cache_config cfg);
 
 typedef struct {
     sprawl_camera camera;
@@ -113,11 +110,31 @@ typedef struct {
     u32 draws_cap;
 } sprawl_render_frame_args;
 
+// called every frame to stage a board's stroke and point data for rendering, 
+// and writes out a list of `sprawl_rendered_strokes` that should be drawn, respecting 
+// the declared point buffer cache size limits, upload transfer byte limit, and 
+// stroke draw limit. 
+// returns OK if preparation was successful and the draw can proceed, or the underlying 
+// error otherwise. the state of the render cache is written to info_out.
+//
+// points are uploaded as-is (in their stroke's anchor-space coordinates) to 
+// the renderer's point buffer using the `upload` callback provided at initialization.
+// stroke draw calls are projected from anchor-space to screen-space when they are 
+// returned, and strokes that produce an invalid or out-of-bounds screenspace coordinate
+// during this projection are skipped.
+//
+// the active preview gesture is also prepared; if present, the upload call limit 
+// is ignored and space under the draw limit is reserved for preview chunks to ensure the 
+// active gesture is always shown (and further, newer chunks are prioritized if the 
+// preview gesture exceeds the draw cap on its own). The preview stroke has a separate 
+// point buffer cache that is sized independently (`preview_slot_count`) from the 
+// committed points buffer.
 SprawlResult render_cache_prepare(sprawl_render_cache *rc, 
                                   sprawl_board *b, 
                                   const sprawl_render_frame_args *args,
                                   sprawl_render_frame_info *info_out);
 
+//
 void render_cache_drop_pending(sprawl_render_cache *rc, sprawl_board *b);
 
 #endif // SPRAWL_RENDER_CACHE_H_

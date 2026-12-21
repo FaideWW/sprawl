@@ -7,6 +7,10 @@ endif
 SEEDS := $(shell seq $(SEED_BASE) $$(($(SEED_BASE) + 11)))
 SEED_RUNS := $(SEEDS:%=seed-%)
 
+ifndef SEED
+	SEED := $(shell date +%s)
+endif
+
 CFLAGS := -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wwrite-strings \
 		  -Wconversion -Wsign-conversion -Wstrict-prototypes \
 		  -Wmissing-prototypes -Wvla -Werror \
@@ -22,8 +26,9 @@ ifeq ($(CRC),sw)
 	CFLAGS += -DSPRAWL_CRC_SOFTWARE
 endif
 
-CFLAGS_PERF := -O2
 CFLAGS_DEBUG := -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined
+CFLAGS_PERF := -O2
+CFLAGS_GDB := -O0
 
 HDR := $(ENGINE_HDR) $(ENGINE_TEST_HDR) $(POSIX_FILE_IO_HDR) $(POSIX_FILE_IO_TEST_HDR) 
 
@@ -32,6 +37,7 @@ POSIX_FILE_IO_BIN_SRC := $(ENGINE_SRC) $(POSIX_FILE_IO_SRC) $(POSIX_FILE_IO_TEST
 
 DEBUG := build/native/debug_$(CRC)
 PERF := build/native/perf_$(CRC)
+GDB := build/native/gdb_$(CRC)
 
 ENGINE_OBJ := $(ENGINE_SRC:%.c=$(DEBUG)/%.o)
 ALLOWED_SYMS := ^(__asan_.*|__ubsan_.*|memcpy|memmove|memset|memcmp|sprawl_panic)$$
@@ -39,9 +45,11 @@ ALLOWED_SYMS := ^(__asan_.*|__ubsan_.*|memcpy|memmove|memset|memcmp|sprawl_panic
 BINS := test_core test_posix_file_io
 
 $(DEBUG)/test_core: $(CORE_SRC:%.c=$(DEBUG)/%.o)
-$(PERF)/test_core: $(CORE_SRC:%.c=$(PERF)/%.o)
 $(DEBUG)/test_posix_file_io: $(POSIX_FILE_IO_BIN_SRC:%.c=$(DEBUG)/%.o)
+$(PERF)/test_core: $(CORE_SRC:%.c=$(PERF)/%.o)
 $(PERF)/test_posix_file_io: $(POSIX_FILE_IO_BIN_SRC:%.c=$(PERF)/%.o)
+$(GDB)/test_core: $(CORE_SRC:%.c=$(GDB)/%.o)
+$(GDB)/test_posix_file_io: $(POSIX_FILE_IO_BIN_SRC:%.c=$(GDB)/%.o)
 
 $(DEBUG)/engine_all.o: $(ENGINE_OBJ)
 	ld -r $^ -o $@
@@ -53,21 +61,49 @@ $(DEBUG)/%.o: %.c $(HDR)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(CFLAGS_DEBUG) -c $< -o $@
 
+$(DEBUG)/test_%:
+	$(CC) $(CFLAGS) $(CFLAGS_DEBUG) $^ -o $@ 
+
 $(PERF)/%.o: %.c $(HDR)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(CFLAGS_PERF) -c $< -o $@
 
-$(DEBUG)/test_%:
-	$(CC) $(CFLAGS) $(CFLAGS_DEBUG) $^ -o $@ 
-
 $(PERF)/test_%:
 	$(CC) $(CFLAGS) $(CFLAGS_PERF) $^ -o $@ 
 
+$(GDB)/%.o: %.c $(HDR)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(CFLAGS_GDB) -c $< -o $@
+
+$(GDB)/test_%:
+	$(CC) $(CFLAGS) $(CFLAGS_GDB) $^ -o $@ 
+
 test: $(BINS:%=$(DEBUG)/%) 
-	for b in $^; do ASAN_OPTIONS=handle_abort=1	./$$b $(SEED) || exit 1; done
+	for b in $(BINS); do \
+		ASAN_OPTIONS=handle_abort=1 ./$(DEBUG)/$$b $(SEED) || { \
+			$(MAKE) -f hosts/test/test.mk $(GDB)/$$b && \
+			gdb ./$(GDB)/$$b -q --batch -nh \
+				-ex "set debuginfod enabled off" \
+				-ex "set confirm off" \
+				-ex "set print address off" \
+				-ex "set print pretty on" \
+				-ex "set style enabled on" \
+				-ex "b sprawl_panic" \
+				-ex "run $(SEED) > /dev/null" \
+				-ex "bt 5" -ex "up" -ex "list" -ex "info args" -ex "info locals" \
+				-ex "kill"; \
+			exit 1; \
+		}; \
+	done
+
+# test: $(BINS:%=$(DEBUG)/%) 
+# 	for b in $^; do ASAN_OPTIONS=handle_abort=1	./$$b $(SEED) || exit 1; done
 
 test-perf: $(BINS:%=$(PERF)/%)
 	for b in $^; do ./$$b $(SEED) || exit 1; done
+
+# test-gdb: $(BINS:%=$(GDB)/%)
+# 	for b in $^; do gdb ./$$b -q --batch -nh -return-child-result -ex "set debuginfod enabled off" -ex "b sprawl_panic" -ex "run $(SEED) > /dev/null" -ex "bt full 5" -ex "kill" || exit 1; done
 
 check: $(BINS:%=$(DEBUG)/%) check-syms
 

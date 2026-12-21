@@ -17,6 +17,7 @@ void test_store(u64 seed);
 void test_doc(u64 seed);
 void test_board(u64 seed);
 void test_scratch(u64 seed);
+void test_render_cache(u64 seed);
 
 static f64 now_s(void) {
     struct timespec ts;
@@ -29,5 +30,10 @@ static f64 now_s(void) {
 
 #define RUN(cache, r, expr) \
     while (((r) = (expr)) == SprawlResult_Pending) { CHECK((cache)->in_flight > 0); cache_poll(cache); }
+#define RUN2(c1, c2, r, expr) \
+    while (((r) = (expr)) == SprawlResult_Pending) { CHECK((c1)->in_flight > 0 || (c2)->in_flight > 0); if ((c1)->in_flight > 0) { cache_poll(c1); } if ((c2)->in_flight > 0) {cache_poll(c2); } }
+
+
+#define UNUSED(v) ((void)(v))
 
 #endif // SPRAWL_TESTS_H_

@@ -6,7 +6,7 @@
 
 _Noreturn void sprawl_panic(const char *file, int line, const char *cond) {
     fprintf(stderr, "%s:%d: CHECK failed: %s\n", file, line, cond);
-    abort();
+    _Exit(1);
 }
 
 static void run_all(u64 seed) {
@@ -21,6 +21,7 @@ static void run_all(u64 seed) {
     TIMED(test_doc(seed));
     TIMED(test_board(seed));
     TIMED(test_scratch(seed));
+    TIMED(test_render_cache(seed));
 }
 
 
