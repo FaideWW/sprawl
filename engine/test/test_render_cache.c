@@ -188,17 +188,26 @@ static SprawlResult step_frame(const sprawl_render_frame_args *args, sprawl_rend
     return r;
 }
 
+static void samples_fill_from_origin(u64 *rng, sprawl_point origin, sprawl_point *samples, u32 sample_count) {
+    for (u32 i = 0; i < sample_count; i++) {
+        f32 dx = (2.0f + (f32)(rng_next_f64(rng) * 5)) * ((rng_next(rng) % 2 == 0) ? 1 : -1);
+        f32 dy = (2.0f + (f32)(rng_next_f64(rng) * 5)) * ((rng_next(rng) % 2 == 0) ? 1 : -1);
+        if (i == 0) {
+            samples[i].x = origin.x + dx;
+            samples[i].y = origin.y + dy;
+        } else {
+            samples[i].x = samples[i - 1].x + dx;
+            samples[i].y = samples[i - 1].y + dy;
+        }
+        samples[i].p = 1.0f;
+    }
+}
+
 static void samples_fill(u64 *rng, sprawl_camera camera, sprawl_point *samples, u32 sample_count) {
     samples[0].x = (f32)(rng_next_f64(rng) * camera.width_px);
     samples[0].y = (f32)(rng_next_f64(rng) * camera.height_px);
     samples[0].p = 1.0f;
-    for (u32 i = 1; i < sample_count; i++) {
-        f32 dx = (2.0f + (f32)(rng_next_f64(rng) * 5)) * ((rng_next(rng) % 2 == 0) ? 1 : -1);
-        f32 dy = (2.0f + (f32)(rng_next_f64(rng) * 5)) * ((rng_next(rng) % 2 == 0) ? 1 : -1);
-        samples[i].x = samples[i - 1].x + dx;
-        samples[i].y = samples[i - 1].y + dy;
-        samples[i].p = 1.0f;
-    }
+    if (sample_count > 1) samples_fill_from_origin(rng, samples[0], samples + 1, sample_count - 1);
 }
 
 static SprawlResult append_all(sprawl_draw_gesture *g, sprawl_point *samples, u32 sample_count) {
@@ -224,30 +233,33 @@ static void check_unprojected_point(const sprawl_rendered_stroke *draw, sprawl_p
     CHECK(proj.p == expected.p);
 }
 
-static void check_draws(sprawl_rendered_stroke *draws, u32 draw_count, sprawl_point *samples, u32 point_count) {
+static void check_chunk_draw(const sprawl_rendered_stroke *draw, u32 chunk_index, sprawl_point *samples, u32 point_count) {
     u32 chunk_count = board_chunk_count(point_count);
-    for (u32 chunk_index = 0; chunk_index < draw_count; chunk_index++) {
-        const sprawl_rendered_stroke *draw = &draws[chunk_index];
-        if (point_count == 1) {
-            check_unprojected_point(draw, vram[draw->first_point], samples[0]);
-            check_unprojected_point(draw, vram[draw->first_point+1], samples[0]);
-            check_unprojected_point(draw, vram[draw->first_point+2], samples[0]);
-            check_unprojected_point(draw, vram[draw->first_point+3], samples[0]);
-        } else {
-            u32 s0 = chunk_index * CHUNK_SEGMENTS_MAX;
-            u32 seg_count = draw->points_count - 3;
-            for (u32 j = 0; j < draw->points_count; j++) {
-                u32 idx;
-                if (j == 0) {
-                    idx = (chunk_index == 0) ? 0 : s0 - 1;
-                } else if (j == draw->points_count - 1) {
-                    idx = (chunk_index == chunk_count - 1) ? (s0 + seg_count) : (s0 + seg_count + 1);
-                } else {
-                    idx = s0 + (j - 1);
-                }
-                check_unprojected_point(draw, vram[draw->first_point + j], samples[idx]);
+    if (point_count == 1) {
+        check_unprojected_point(draw, vram[draw->first_point], samples[0]);
+        check_unprojected_point(draw, vram[draw->first_point+1], samples[0]);
+        check_unprojected_point(draw, vram[draw->first_point+2], samples[0]);
+        check_unprojected_point(draw, vram[draw->first_point+3], samples[0]);
+    } else {
+        u32 s0 = chunk_index * CHUNK_SEGMENTS_MAX;
+        u32 seg_count = draw->points_count - 3;
+        for (u32 j = 0; j < draw->points_count; j++) {
+            u32 idx;
+            if (j == 0) {
+                idx = (chunk_index == 0) ? 0 : s0 - 1;
+            } else if (j == draw->points_count - 1) {
+                idx = (chunk_index == chunk_count - 1) ? (s0 + seg_count) : (s0 + seg_count + 1);
+            } else {
+                idx = s0 + (j - 1);
             }
+            check_unprojected_point(draw, vram[draw->first_point + j], samples[idx]);
         }
+    }
+}
+
+static void check_draws(sprawl_rendered_stroke *draws, u32 draw_count, sprawl_point *samples, u32 point_count) {
+    for (u32 chunk_index = 0; chunk_index < draw_count; chunk_index++) {
+        check_chunk_draw(&draws[chunk_index], chunk_index, samples, point_count);
     }
 }
 
@@ -786,8 +798,416 @@ static void test_render_cache_paging(u64 *rng) {
     check_draws(args.draws_out + 1, 2, samples_transformed + 6, 20);
 }
 
+static void test_render_cache_eviction(u64 *rng) {
+    fresh(rng);
+
+    sprawl_camera camera = {
+        .center_x = 0,
+        .center_y = 0,
+        .zoom = 1,
+        .width_px = 800,
+        .height_px = 600,
+    };
+    sprawl_point samples[40];
+    sprawl_draw_gesture gestures[10];
+    sprawl_chunk_ref chunks[10];
+    u64 now_ms = 1;
+    for (u32 i = 0; i < 10; i++) {
+        sprawl_point *fp = samples + (4 * i);
+        samples_fill(rng, camera, fp, 4);
+        stroke_draw(camera, now_ms++, fp, 4, gestures + i);
+        chunks[i] = (sprawl_chunk_ref){
+            .stroke_id = gestures[i].id,
+            .chunk_index = 0,
+        };
+    }
+   
+    // frame 1: overflow (10 chunks > 8 render cache slots. page cache is warm)
+    sprawl_rendered_stroke draws[16];
+    sprawl_render_frame_args args = {
+        .renderer_gen = 1,
+        .camera = camera,
+        .draws_cap = 16,
+        .draws_out = draws,
+        .gesture = NULL,
+        .upload_budget_bytes = UINT64_MAX,
+        .visible_chunks = chunks,
+        .visible_count = 10,
+    };
+    sprawl_render_frame_info info;
+
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(c.in_flight == 0);
+    CHECK(info.draw_count == 8);
+    CHECK(info.incomplete);
+    CHECK(!info.pending);
+    CHECK(uploads_this_frame == 8);
+    for (u32 i = 0; i < 8; i++) check_draws(draws + i, 1, samples + (4 * i), 4);
+
+    // frame 2: window shift (from [0..7] -> [2..9]; no longer overflowing)
+    args.visible_chunks = chunks + 2;
+    args.visible_count = 8;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(c.in_flight == 0);
+    CHECK(info.draw_count == 8);
+    CHECK(!info.incomplete);
+    CHECK(!info.pending);
+    CHECK(uploads_this_frame == 2); // [2..7] were in render cache already
+    for (u32 i = 0; i < 8; i++) check_draws(draws + i, 1, samples + (4 * (i+2)), 4);
+
+    // frame 3: draws_cap exceeded
+    args.draws_cap = 3;
+    args.visible_count = 6;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(c.in_flight == 0);
+    CHECK(info.draw_count == 3);
+    CHECK(info.incomplete);
+    CHECK(!info.pending);
+    CHECK(uploads_this_frame == 0); // [2..4] are in render cache already
+    for (u32 i = 0; i < 3; i++) check_draws(draws + i, 1, samples + (4 * (i+2)), 4);
+
+    // frame 4: NULL draws doesn't crash
+    args.draws_cap = 0;
+    args.draws_out = NULL;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(c.in_flight == 0);
+    CHECK(info.draw_count == 0);
+    CHECK(info.incomplete);
+    CHECK(!info.pending);
+
+    // mid-fetch camera pan
+    fresh(rng);
+    sprawl_point samples2[96];
+    sprawl_draw_gesture gestures2[24];
+    sprawl_chunk_ref chunks2[24];
+    for (u32 i = 0; i < 24; i++) {
+        sprawl_point *fp = samples2 + (4 * i);
+        samples_fill(rng, camera, fp, 4);
+        stroke_draw(camera, now_ms++, fp, 4, gestures2 + i);
+        chunks2[i] = (sprawl_chunk_ref){
+            .stroke_id = gestures2[i].id,
+            .chunk_index = 0,
+        };
+    }
+
+    sprawl_rendered_stroke draws2[24];
+    SprawlResult r;
+    RUN(&c, r, store_persist(&s));
+    CHECK(r == SprawlResult_OK);
+    restart(rng);
+    args = (sprawl_render_frame_args){
+        .renderer_gen = 1,
+        .camera = camera,
+        .draws_cap = 16,
+        .draws_out = draws2,
+        .gesture = NULL,
+        .upload_budget_bytes = UINT64_MAX,
+        .visible_chunks = chunks2,
+        .visible_count = 1,
+    };
+    
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(c.in_flight > 0);
+    CHECK(info.pending);
+
+    // simulate pan by changing the visible set (should evict chunks[0] to make room for [1..8])
+    args.visible_chunks = chunks2 + 1;
+    args.visible_count = 8;
+    while (info.pending) {
+        cache_poll(&c);
+        CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    }
+    CHECK(info.draw_count == 8);
+    CHECK(!info.incomplete);
+    for (u32 i = 0; i < 8; i++) check_draws(draws2 + i, 1, samples2 + (4 * (i+1)), 4);
+
+    // device-loss reset (warm cache)
+    memset(vram, 0, sizeof(vram));
+    args.renderer_gen++;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(c.in_flight == 0);
+    CHECK(!info.pending);
+    CHECK(!info.incomplete);
+    CHECK(uploads_this_frame == 8);
+    CHECK(info.draw_count == 8);
+    for (u32 i = 0; i < 8; i++) check_draws(draws2 + i, 1, samples2 + (4 * (i+1)), 4);
+
+    // mid-fetch reset  (cold cache)
+    cache_drop_all(&c);
+    args.renderer_gen++;
+    args.visible_chunks = chunks2;
+    args.visible_count = 4;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(c.in_flight > 0);
+    CHECK(info.pending);
+
+    memset(vram, 0, sizeof(vram));
+    args.renderer_gen++;
+    while (info.pending) {
+        cache_poll(&c);
+        CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    }
+    for (u32 i = 0; i < 4; i++) check_draws(draws2 + i, 1, samples2 + (4 * i), 4);
+
+    // random churn 
+    for (u32 i = 0; i < 80; i++) {
+        u32 chunk_count = (u32)(rng_next(rng) % 11);
+        u32 chunk_start = (u32)(rng_next(rng) % (24 - chunk_count));
+        u32 byte_budget = 72 * (u32)(1 + rng_next(rng) % 3);
+
+        args.upload_budget_bytes = byte_budget;
+        args.visible_chunks = chunks2 + chunk_start;
+        args.visible_count = chunk_count;
+
+        if (c.in_flight == 0 && rng_next(rng) % 4 == 0) cache_drop_all(&c);
+
+        CHECK(step_frame(&args, &info) == SprawlResult_OK);
+        if (c.in_flight > 0 && rng_next(rng) % 3 == 0) {
+            cache_poll(&c);
+            CHECK(step_frame(&args, &info) == SprawlResult_OK);
+            if (i + 1 < 80) continue;
+        }
+
+        args.upload_budget_bytes = UINT64_MAX;
+        while (info.pending) {
+            cache_poll(&c);
+            CHECK(step_frame(&args, &info) == SprawlResult_OK);
+        }
+
+        CHECK(info.draw_count == (chunk_count > 8 ? 8 : chunk_count));
+        CHECK(info.incomplete == (chunk_count > 8));
+        for (u32 j = 0; j < info.draw_count; j++) {
+            check_draws(args.draws_out + j, 1, samples2 + 4 * (chunk_start + j), 4);
+        }
+    }
+}
+
+static void test_render_cache_gesture_preview(u64 *rng) {
+    fresh(rng);
+    u64 now_ms = 1;
+    sprawl_camera camera = {
+        .center_x = 0,
+        .center_y = 0,
+        .zoom = 1,
+        .width_px = 800,
+        .height_px = 600,
+    };
+    sprawl_point samples[64];
+    
+    sprawl_draw_gesture ga, gb;
+    samples_fill(rng, camera, samples, 4);
+    stroke_draw(camera, now_ms++, samples, 4, &ga);
+    samples_fill(rng, camera, samples + 4, 4);
+    stroke_draw(camera, now_ms++, samples + 4, 4, &gb);
+
+    sprawl_chunk_ref chunks[16];
+    chunks[0].stroke_id = ga.id;
+    chunks[0].chunk_index = 0;
+    chunks[1].stroke_id = gb.id;
+    chunks[1].chunk_index = 0;
+
+    SprawlResult r;
+    RUN(&c, r, store_persist(&s));
+    CHECK(r == SprawlResult_OK);
+  
+    sprawl_rendered_stroke draws[16];
+    sprawl_render_frame_args args = {
+        .renderer_gen = 1,
+        .camera = camera,
+        .draws_cap = 16,
+        .draws_out = draws,
+        .gesture = NULL,
+        .upload_budget_bytes = UINT64_MAX,
+        .visible_chunks = chunks,
+        .visible_count = 2,
+    };
+    sprawl_render_frame_info info;
+
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(!info.pending);
+    CHECK(!info.incomplete);
+    CHECK(info.draw_count == 2);
+    CHECK(uploads_this_frame == 2);
+    CHECK(draws[0].first_point < 112); // 112 = RENDER_CACHE_SLOTS (14) * CHUNK_POINTS_MAX (8)
+    CHECK(draws[1].first_point < 112);
+
+    sprawl_draw_gesture g_preview;
+    CHECK(board_draw_gesture_begin(&b, &g_preview, now_ms++, camera, 0x0000, 1.0) == SprawlResult_OK);
+
+    sprawl_point preview_samples[64];
+
+    // frame_prepare with 0-point gesture
+    args.gesture = &g_preview;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(uploads_this_frame == 0);
+    CHECK(!info.pending);
+    CHECK(!info.incomplete);
+
+    // frame_prepare with 1-point gesture
+    args.upload_budget_bytes = 0; // preview gesture bypasses upload limit
+    samples_fill(rng, camera, preview_samples, 64);
+    u32 consumed;
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g_preview, preview_samples, 1, &consumed));
+    CHECK(r == SprawlResult_OK);
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(uploads_this_frame == 1);
+    CHECK(info.draw_count == 3);
+    CHECK(!info.pending);
+    CHECK(draws[0].first_point < 112);
+    CHECK(draws[1].first_point < 112);
+    CHECK(draws[2].first_point >= 112); // preview chunks are put past the end of the committed chunks buffer
+    CHECK(draws[2].subdivisions == 1);
+    check_chunk_draw(&draws[2], 0, preview_samples, 1);
+
+    // unsealed chunk boundary
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g_preview, preview_samples + 1, 11, &consumed));
+    CHECK(r == SprawlResult_OK);
+    CHECK(g_preview.point_count == 12);
+    CHECK(g_preview.sealed_chunks == 0);
+    preview_samples[12].x = preview_samples[11].x + 1.0f;
+    preview_samples[12].y = preview_samples[11].y;
+    preview_samples[12].p = preview_samples[11].p;
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g_preview, preview_samples + 12, 1, &consumed));
+    CHECK(r == SprawlResult_OK);
+    CHECK(g_preview.point_count == 12);
+    CHECK(g_preview.has_pending);
+    args.upload_budget_bytes = UINT64_MAX;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(uploads_this_frame == 2); // 12 points + 1 pending point -> 2 unsealed chunks
+    CHECK(info.draw_count == 4);
+    check_chunk_draw(&draws[2], 0, preview_samples, 13);
+    check_chunk_draw(&draws[3], 1, preview_samples, 13);
+
+    preview_samples[12].x = preview_samples[11].x + 3.0f;
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g_preview, preview_samples + 12, 1, &consumed));
+    CHECK(r == SprawlResult_OK);
+    CHECK(g_preview.point_count == 13);
+    CHECK(g_preview.sealed_chunks == 1);
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(uploads_this_frame == 2); // sealed chunk 1 [0, 11) + unsealed tail [12, 13)
+    CHECK(info.draw_count == 4);
+    
+    preview_samples[13].x = preview_samples[12].x + 3.0f;
+    preview_samples[13].y = preview_samples[12].y;
+    preview_samples[13].p = preview_samples[12].p;
+    RUN2(&c, &c_sc, r, board_draw_gesture_append(&b, &g_preview, preview_samples + 13, 1, &consumed));
+    CHECK(r == SprawlResult_OK);
+    CHECK(g_preview.point_count == 14);
+    CHECK(g_preview.sealed_chunks == 1);
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(uploads_this_frame == 1); // sealed chunk 1 is cached; unsealed tail [12, 14)
+    CHECK(info.draw_count == 4);
+
+    // re-anchor samples
+    samples_fill_from_origin(rng, preview_samples[13], preview_samples + 14, 50);
+
+    // cold sealed chunk still draws tail
+    RUN(&c_sc, r, cache_write_dirty(&c_sc));
+    CHECK(r == SprawlResult_OK);
+    cache_drop_all(&c_sc);
+    args.renderer_gen++;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(c_sc.in_flight > 0);
+    CHECK(info.pending);
+    CHECK(info.draw_count == 3);
+    check_chunk_draw(&draws[2], 1, preview_samples, 14); 
+    
+    // when sealed chunk is fetched, it draws before the tail
+    while (info.pending) {
+        cache_poll(&c_sc);
+        CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    }
+    CHECK(info.draw_count == 4);
+    check_chunk_draw(&draws[2], 0, preview_samples, 14); 
+    check_chunk_draw(&draws[3], 1, preview_samples, 14); 
+
+    for (u32 i = 0; i < 4; i++) {
+        sprawl_draw_gesture g;
+        sprawl_point *fp = samples + 8 + (4 * i);
+        samples_fill(rng, camera, fp, 4);
+        stroke_draw(camera, now_ms++, fp, 4, &g);
+        chunks[2 + i].stroke_id = g.id;
+        chunks[2 + i].chunk_index = 0;
+    }
+
+    // preview chunks take precedent over committed chunks 
+    // when the draw_cap can't fit everything
+    args.visible_count = 6;
+    args.draws_cap = 5;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(info.draw_count == 5);
+    CHECK(info.incomplete);
+    // 3 committed chunks
+    check_chunk_draw(&draws[0], 0, samples, 4);
+    check_chunk_draw(&draws[1], 0, samples + 4, 4);
+    check_chunk_draw(&draws[2], 0, samples + 8, 4);
+    // 2 preview chunks
+    check_chunk_draw(&draws[3], 0, preview_samples, 14);
+    check_chunk_draw(&draws[4], 1, preview_samples, 14);
+    CHECK(draws[3].first_point >= 112);
+    CHECK(draws[4].first_point >= 112);
+
+    // newer preview chunks take precedent over older preview chunks
+    CHECK(append_all(&g_preview, preview_samples + 14, 11) == SprawlResult_OK);
+    CHECK(g_preview.point_count == 25); // board_chunk_count(25) == 3 
+    args.draws_cap = 1;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(info.draw_count == 1);
+    CHECK(info.incomplete);
+    check_chunk_draw(&draws[0], 2, preview_samples, 25); // preview chunk 2
+
+    // preview gesture > RENDER_PREVIEW_SLOTS
+    args.draws_cap = 16;
+    CHECK(append_all(&g_preview, preview_samples + 25, 21) == SprawlResult_OK);
+    CHECK(g_preview.point_count == 46); // board_chunk_count(46) == 5
+
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(info.incomplete);
+    CHECK(info.draw_count == 10); // 6 committed + 4 (capped by preview slot cache)
+    for (u32 i = 0; i < 4; i++) {
+        check_chunk_draw(&draws[6] + i, i + 1, preview_samples, 46); // chunk 0 is dropped for [1..5]
+    }
+
+
+    // preview stays visible while committing
+    RUN(&c, r, store_persist(&s));
+    CHECK(r == SprawlResult_OK);
+    cache_drop_all(&c);
+
+    CHECK(board_draw_gesture_commit(&b, &g_preview) == SprawlResult_Pending);
+    CHECK(g_preview.state <= GestureState_Finish);
+    CHECK(step_frame(&args,&info) == SprawlResult_OK);
+    CHECK(info.draw_count == 10);
+    for (u32 i = 0; i < 4; i++) {
+        CHECK(draws[6 + i].first_point >= 112); // preview chunks are still drawn while committing
+    }
+
+    // frame with a committed gesture does not emit preview draws
+    RUN2(&c, &c_sc, r, board_draw_gesture_commit(&b, &g_preview));
+    CHECK(r == SprawlResult_OK);
+    CHECK(g_preview.state == GestureState_Done);
+    CHECK(step_frame(&args,&info) == SprawlResult_OK);
+    CHECK(info.draw_count == 6); 
+    CHECK(!info.incomplete);
+
+    // frame with a cancelled gesture does not emit preview draws
+    sprawl_draw_gesture g_preview2;
+    CHECK(board_draw_gesture_begin(&b, &g_preview2, now_ms++, camera, 0x0000, 1.0) == SprawlResult_OK);
+    CHECK(append_all(&g_preview2, preview_samples + 46, 4) == SprawlResult_OK);
+    args.gesture = &g_preview2;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(info.draw_count == 7); // 6 committed + 1 preview
+    RUN2(&c, &c_sc, r, board_draw_gesture_cancel(&b, &g_preview2));
+    CHECK(r == SprawlResult_OK);
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(info.draw_count == 6); 
+
+}
+
 void test_render_cache(u64 seed) {
     TIMED(test_srgb_to_linear());
     TIMED(test_render_cache_projection(&seed));
     TIMED(test_render_cache_paging(&seed));
+    TIMED(test_render_cache_eviction(&seed));
+    TIMED(test_render_cache_gesture_preview(&seed));
 }

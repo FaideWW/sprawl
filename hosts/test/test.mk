@@ -86,11 +86,14 @@ test: $(BINS:%=$(DEBUG)/%)
 				-ex "set debuginfod enabled off" \
 				-ex "set confirm off" \
 				-ex "set print address off" \
-				-ex "set print pretty on" \
+				-ex "set print pretty off" \
+				-ex "set print max-depth 1" \
+				-ex "set print elements 3" \
 				-ex "set style enabled on" \
 				-ex "b sprawl_panic" \
 				-ex "run $(SEED) > /dev/null" \
 				-ex "bt 5" -ex "up" -ex "list" -ex "info args" -ex "info locals" \
+				$(if $(P),-ex "set print max-depth unlimited" -ex "set print pretty on" -ex "p $(P)") \
 				-ex "kill"; \
 			exit 1; \
 		}; \
