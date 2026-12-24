@@ -1,10 +1,13 @@
 include backends/posix_file_io/posix_file_io.mk
 include engine/engine.mk
 
+UNAME_S := $(shell uname -s)
+UNAME_M := $(shell uname -m)
+
 ifndef SEED_BASE 
-	SEED_BASE := $(shell date +%s)
+SEED_BASE := $(shell date +%s)
 endif
-SEEDS := $(shell seq $(SEED_BASE) $$(($(SEED_BASE) + 11)))
+SEEDS := $(shell seq -f '%.0f' $(SEED_BASE) $$(($(SEED_BASE) + 11)))
 SEED_RUNS := $(SEEDS:%=seed-%)
 
 ifndef SEED
@@ -17,13 +20,16 @@ CFLAGS := -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wwrite-strings \
 		  -g -fno-omit-frame-pointer \
 		  $(ENGINE_CFLAGS) \
 		  $(ENGINE_INC) $(ENGINE_TEST_INC) $(POSIX_FILE_IO_INC) $(POSIX_FILE_IO_TEST_INC) \
-		  -msse4.2 \
 		  -DSPRAWL_PROFILE_TEST
+
+ifeq ($(UNAME_M),x86_64)
+CFLAGS += -msse4.2
+endif
 
 CRC ?= hw
 
 ifeq ($(CRC),sw) 
-	CFLAGS += -DSPRAWL_CRC_SOFTWARE
+CFLAGS += -DSPRAWL_CRC_SOFTWARE
 endif
 
 CFLAGS_DEBUG := -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined
@@ -42,6 +48,36 @@ GDB := build/native/gdb_$(CRC)
 ENGINE_OBJ := $(ENGINE_SRC:%.c=$(DEBUG)/%.o)
 ALLOWED_SYMS := ^(__asan_.*|__ubsan_.*|memcpy|memmove|memset|memcmp|sprawl_panic)$$
 
+ifeq ($(UNAME_S),Darwin)
+NM_SYMS = nm -u -j $< | sed 's/^_//'
+define DEBUG_CMD
+lldb ./$(GDB)/$$b --batch --no-lldbinit \
+	-o "settings set target.max-children-count 3" \
+	-o "b sprawl_panic" \
+	-o "process launch -o /dev/null -- $(SEED)" \
+	-o "bt 5" -o "up" -o "source list" -o "frame variable -D 1" \
+	$(if $(P),-o "p $(P)") \
+	-o "kill"
+endef
+else 
+NM_SYMS = nm -u -f just-symbols $<
+define DEBUG_CMD
+gdb ./$(GDB)/$$b -q --batch -nh \
+	-ex "set debuginfod enabled off" \
+	-ex "set confirm off" \
+	-ex "set print address off" \
+	-ex "set print pretty off" \
+	-ex "set print max-depth 1" \
+	-ex "set print elements 3" \
+	-ex "set style enabled on" \
+	-ex "b sprawl_panic" \
+	-ex "run $(SEED) > /dev/null" \
+	-ex "bt 5" -ex "up" -ex "list" -ex "info args" -ex "info locals" \
+	$(if $(P),-ex "set print max-depth unlimited" -ex "set print pretty on" -ex "p $(P)") \
+	-ex "kill"
+endef
+endif
+
 BINS := test_core test_posix_file_io
 
 $(DEBUG)/test_core: $(CORE_SRC:%.c=$(DEBUG)/%.o)
@@ -54,8 +90,10 @@ $(GDB)/test_posix_file_io: $(POSIX_FILE_IO_BIN_SRC:%.c=$(GDB)/%.o)
 $(DEBUG)/engine_all.o: $(ENGINE_OBJ)
 	ld -r $^ -o $@
 
+
+
 check-syms: $(DEBUG)/engine_all.o 
-	@! nm -u -f just-symbols $< | grep -Ev '$(ALLOWED_SYMS)'
+	@! $(NM_SYMS) | grep -Ev '$(ALLOWED_SYMS)'
 
 $(DEBUG)/%.o: %.c $(HDR)
 	@mkdir -p $(@D)
@@ -81,20 +119,7 @@ $(GDB)/test_%:
 test: $(BINS:%=$(DEBUG)/%) 
 	for b in $(BINS); do \
 		ASAN_OPTIONS=handle_abort=1 ./$(DEBUG)/$$b $(SEED) || { \
-			$(MAKE) -f hosts/test/test.mk $(GDB)/$$b && \
-			gdb ./$(GDB)/$$b -q --batch -nh \
-				-ex "set debuginfod enabled off" \
-				-ex "set confirm off" \
-				-ex "set print address off" \
-				-ex "set print pretty off" \
-				-ex "set print max-depth 1" \
-				-ex "set print elements 3" \
-				-ex "set style enabled on" \
-				-ex "b sprawl_panic" \
-				-ex "run $(SEED) > /dev/null" \
-				-ex "bt 5" -ex "up" -ex "list" -ex "info args" -ex "info locals" \
-				$(if $(P),-ex "set print max-depth unlimited" -ex "set print pretty on" -ex "p $(P)") \
-				-ex "kill"; \
+			$(MAKE) -f hosts/test/test.mk $(GDB)/$$b && $(DEBUG_CMD); \
 			exit 1; \
 		}; \
 	done

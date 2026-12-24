@@ -8,7 +8,11 @@
 #include "result.h"
 
 #ifdef SPRAWL_CRC_HARDWARE 
+#if defined(__SSE4_2__)
 #include <nmmintrin.h>
+#elif defined(__ARM_FEATURE_CRC32)
+#include <arm_acle.h>
+#endif
 #endif
 
 void page_header_read(const u8 *page, sprawl_page_header *header) {
@@ -244,6 +248,7 @@ u32 crc32c_sw(const u8 *data, size_t size) {
 }
 
 #ifdef SPRAWL_CRC_HARDWARE
+#if defined(__SSE4_2__)
 u32 crc32c_hw(const u8 *data, size_t size) {
     u64 crc = 0xFFFFFFFF;
     size_t i = 0; 
@@ -257,7 +262,20 @@ u32 crc32c_hw(const u8 *data, size_t size) {
 
     return crc32 ^ 0xFFFFFFFF;
 }
+#elif defined(__ARM_FEATURE_CRC32)
+u32 crc32c_hw(const u8 *data, size_t size) {
+    u32 crc = 0xFFFFFFFFu;
+    size_t i = 0;
+    for (; i + 8 <= size; i += 8) {
+        crc = __crc32cd(crc, get_u64le(data + i));
+    }
+    for (; i < size; i++) {
+        crc = __crc32cb(crc, data[i]);
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
 #endif
+#endif // SPRAWL_CRC_HARDWARE
 
 u32 crc32c(const u8 *data, size_t size) {
 #ifdef SPRAWL_CRC_HARDWARE

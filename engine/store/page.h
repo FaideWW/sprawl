@@ -1,7 +1,7 @@
 #ifndef SPRAWL_PAGE_H_
 #define SPRAWL_PAGE_H_
 
-#if defined(__SSE4_2__)  && !defined(SPRAWL_CRC_SOFTWARE)
+#if (defined(__SSE4_2__) || defined(__ARM_FEATURE_CRC32)) && !defined(SPRAWL_CRC_SOFTWARE)
 #define SPRAWL_CRC_HARDWARE
 #endif
 

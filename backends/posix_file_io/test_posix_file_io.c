@@ -1,5 +1,8 @@
-#define _POSIX_C_SOURCE 200809L // enable mkstemp
+#define _XOPEN_SOURCE_700 // enable mkstemp, setrlimit, SIGXFSZ
 #include <fcntl.h>
+#include <signal.h>
+#include <sys/resource.h>
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -45,10 +48,14 @@ static int file_ro_create(void) {
     return fd_ro;
 }
 
-static int file_diskfull_create(void) {
-    char filename[] = "/dev/full";
+static int file_wo_create(void) {
+    char filename[] = "sprawl_test_pfio_XXXXXX";
+    int fd_rw = mkstemp(filename);
+    CHECK(fd_rw >= 0);
     int fd_wo = open(filename, O_WRONLY);
     CHECK(fd_wo >= 0);
+    unlink(filename);
+    close(fd_rw);
     return fd_wo;
 }
 
@@ -188,7 +195,7 @@ static void test_pfio_errors(u64 *rng) {
     sprawl_io_completion completions[QUEUE_SIZE_MAX];
 
     int ro = file_ro_create();
-    int full_wo = file_diskfull_create();
+    int wo = file_wo_create();
 
     posix_file_io_init(&f, ro, cq, 4);
     sprawl_io io = posix_file_io_adapter(&f);
@@ -217,7 +224,13 @@ static void test_pfio_errors(u64 *rng) {
     CHECK(completions[0].result == SprawlResult_IOError && completions[0].tag == total_ops - 1);
 
     // write to a full file -> NoSpace
-    posix_file_io_init(&f, full_wo, cq, 4);
+    struct rlimit orig_limit;
+    CHECK(getrlimit(RLIMIT_FSIZE, &orig_limit) == 0);
+    CHECK(signal(SIGXFSZ, SIG_IGN) != SIG_ERR);
+    struct rlimit zero_limit = { .rlim_cur = 0, .rlim_max = orig_limit.rlim_max };
+    CHECK(setrlimit(RLIMIT_FSIZE, &zero_limit) == 0);
+
+    posix_file_io_init(&f, wo, cq, 4);
 
     req.op = IoOp_Write;
     req.tag = total_ops++;
@@ -227,6 +240,7 @@ static void test_pfio_errors(u64 *rng) {
     CHECK(completed == 1);
     CHECK(completions[0].result == SprawlResult_NoSpace && completions[0].tag == total_ops - 1);
 
+    CHECK(setrlimit(RLIMIT_FSIZE, &orig_limit) == 0);
     // read from a write-only file -> IOError
     req.op = IoOp_Read;
     req.tag = total_ops++;

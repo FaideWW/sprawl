@@ -1,6 +1,13 @@
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#else
 #define _POSIX_C_SOURCE 200809L // enable pread/pwrite/fdatasync
+#endif
 
 #include <errno.h>
+#ifdef __APPLE__
+#include <fcntl.h>
+#endif
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -33,6 +40,16 @@ static SprawlResult result_from_errno(int err) {
         } break;
         default: return SprawlResult_IOError;
     }
+}
+
+static int flush_fd(int fd) {
+#ifdef __APPLE__
+    if (fcntl(fd, F_FULLFSYNC) == 0) return 0;
+    if (errno != ENOTSUP && errno != EINVAL && errno != ENOTTY) return -1;
+    return fsync(fd);
+#else
+    return fdatasync(fd);
+#endif
 }
 
 static void posix_file_io_submit(void *ctx, sprawl_io_request *req) {
@@ -83,8 +100,7 @@ static void posix_file_io_submit(void *ctx, sprawl_io_request *req) {
             }
         } break;
         case IoOp_Flush: {
-            int result = fdatasync(f->fd);
-            if (result != 0) r = result_from_errno(errno);
+            if (flush_fd(f->fd) != 0) r = result_from_errno(errno);
         } break;
         default: CHECK(false);
     }

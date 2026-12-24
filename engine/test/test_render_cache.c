@@ -836,12 +836,35 @@ static void test_render_cache_eviction(u64 *rng) {
     };
     sprawl_render_frame_info info;
 
+    
+
     CHECK(step_frame(&args, &info) == SprawlResult_OK);
     CHECK(c.in_flight == 0);
     CHECK(info.draw_count == 8);
     CHECK(info.incomplete);
     CHECK(!info.pending);
     CHECK(uploads_this_frame == 8);
+    for (u32 i = 0; i < 8; i++) check_draws(draws + i, 1, samples + (4 * i), 4);
+
+    // frame 1.5: same-frame slot lock prevents eviction 
+    sprawl_chunk_ref chunks2[2];
+    chunks2[0] = chunks[0];
+    chunks2[1] = chunks[8]; 
+    args.visible_chunks = chunks2;
+    args.visible_count = 2;
+    // cache clock clears every slot's referenced tag (including 0). since 
+    // 0 already holds a chunk to be drawn this frame, the clock should 
+    // not evict it even though it is the first slot with referenced=false
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(info.draw_count == 2);
+    check_draws(&draws[0], 1, samples, 4);
+    check_draws(&draws[1], 1, samples + (4 * 8), 4);
+
+    // restore cache contents before next test
+    args.renderer_gen++;
+    args.visible_chunks = chunks;
+    args.visible_count = 8;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
     for (u32 i = 0; i < 8; i++) check_draws(draws + i, 1, samples + (4 * i), 4);
 
     // frame 2: window shift (from [0..7] -> [2..9]; no longer overflowing)
@@ -879,12 +902,12 @@ static void test_render_cache_eviction(u64 *rng) {
     fresh(rng);
     sprawl_point samples2[96];
     sprawl_draw_gesture gestures2[24];
-    sprawl_chunk_ref chunks2[24];
+    sprawl_chunk_ref chunks3[24];
     for (u32 i = 0; i < 24; i++) {
         sprawl_point *fp = samples2 + (4 * i);
         samples_fill(rng, camera, fp, 4);
         stroke_draw(camera, now_ms++, fp, 4, gestures2 + i);
-        chunks2[i] = (sprawl_chunk_ref){
+        chunks3[i] = (sprawl_chunk_ref){
             .stroke_id = gestures2[i].id,
             .chunk_index = 0,
         };
@@ -902,7 +925,7 @@ static void test_render_cache_eviction(u64 *rng) {
         .draws_out = draws2,
         .gesture = NULL,
         .upload_budget_bytes = UINT64_MAX,
-        .visible_chunks = chunks2,
+        .visible_chunks = chunks3,
         .visible_count = 1,
     };
     
@@ -911,7 +934,7 @@ static void test_render_cache_eviction(u64 *rng) {
     CHECK(info.pending);
 
     // simulate pan by changing the visible set (should evict chunks[0] to make room for [1..8])
-    args.visible_chunks = chunks2 + 1;
+    args.visible_chunks = chunks3 + 1;
     args.visible_count = 8;
     while (info.pending) {
         cache_poll(&c);
@@ -935,7 +958,7 @@ static void test_render_cache_eviction(u64 *rng) {
     // mid-fetch reset  (cold cache)
     cache_drop_all(&c);
     args.renderer_gen++;
-    args.visible_chunks = chunks2;
+    args.visible_chunks = chunks3;
     args.visible_count = 4;
     CHECK(step_frame(&args, &info) == SprawlResult_OK);
     CHECK(c.in_flight > 0);
@@ -956,7 +979,7 @@ static void test_render_cache_eviction(u64 *rng) {
         u32 byte_budget = 72 * (u32)(1 + rng_next(rng) % 3);
 
         args.upload_budget_bytes = byte_budget;
-        args.visible_chunks = chunks2 + chunk_start;
+        args.visible_chunks = chunks3 + chunk_start;
         args.visible_count = chunk_count;
 
         if (c.in_flight == 0 && rng_next(rng) % 4 == 0) cache_drop_all(&c);
@@ -1201,7 +1224,331 @@ static void test_render_cache_gesture_preview(u64 *rng) {
     CHECK(r == SprawlResult_OK);
     CHECK(step_frame(&args, &info) == SprawlResult_OK);
     CHECK(info.draw_count == 6); 
+}
 
+static void test_render_cache_preemption(u64 *rng) {
+    fresh(rng);
+    u64 now_ms = 1;
+    sprawl_point samples[32];
+    sprawl_camera camera = {
+        .center_x = 0,
+        .center_y = 0,
+        .zoom = 1,
+        .width_px = 800,
+        .height_px = 600,
+    };
+    u32 sample_next = 0;
+    samples_fill(rng, camera, samples, 32);
+    sprawl_draw_gesture ga;
+    stroke_draw(camera, now_ms++, samples, 4, &ga);
+    sample_next += 4;
+    
+    SprawlResult r;
+    RUN(&c, r, store_persist(&s));
+    CHECK(r == SprawlResult_OK);
+    cache_drop_all(&c);
+
+    sprawl_draw_gesture gp;
+    CHECK(board_draw_gesture_begin(&b, &gp, now_ms++, camera, 0x0000, 1.0) == SprawlResult_OK);
+    CHECK(append_all(&gp, samples + sample_next, 14) == SprawlResult_OK);
+    sample_next += 14;
+
+    RUN(&c_sc, r, cache_write_dirty(&c_sc));
+    CHECK(r == SprawlResult_OK);
+    cache_drop_all(&c_sc);
+
+    // both caches cold -> two fetches dispatched
+    sprawl_chunk_ref visible_chunks[64];
+    visible_chunks[0].stroke_id = ga.id;
+    visible_chunks[0].chunk_index = 0;
+
+    sprawl_rendered_stroke draws[16];
+    sprawl_render_frame_args args = {
+        .renderer_gen = 1,
+        .camera = camera,
+        .draws_cap = 16,
+        .draws_out = draws,
+        .gesture = &gp,
+        .visible_chunks = visible_chunks,
+        .visible_count = 1,
+        .upload_budget_bytes = UINT64_MAX,
+    };
+    sprawl_render_frame_info info;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(info.pending);
+    CHECK(c.in_flight > 0);
+    CHECK(c_sc.in_flight > 0);
+    CHECK(d.step != DocStep_None);
+    CHECK(sc.step == ScratchStep_Get);
+    CHECK(info.draw_count == 1); // gp's unsealed tail still draws
+
+    // preempt render cache 
+    render_cache_drop_pending(&rc, &b);
+    render_cache_drop_pending(&rc, &b); // check idempotency
+    CHECK(d.step == DocStep_None);
+    CHECK(sc.step == ScratchStep_None);
+
+    // store mutations during preemption
+    sprawl_draw_gesture gb;
+    stroke_draw(camera, now_ms++, samples + sample_next, 4, &gb);
+    sample_next += 4;
+
+    RUN2(&c, &c_sc, r, board_draw_gesture_commit(&b, &gp));
+    CHECK(r == SprawlResult_OK);
+
+    visible_chunks[1].stroke_id = gb.id;
+    visible_chunks[1].chunk_index = 0;
+    visible_chunks[2].stroke_id = gp.id;
+    visible_chunks[2].chunk_index = 0;
+    visible_chunks[3].stroke_id = gp.id;
+    visible_chunks[3].chunk_index = 1;
+
+    args.gesture = NULL;
+    args.visible_count = 4;
+
+    while (info.pending) {
+        cache_poll(&c);
+        CHECK(step_frame(&args,&info) == SprawlResult_OK);
+    }
+
+    CHECK(!info.pending);
+    CHECK(info.draw_count == 4);
+    check_draws(draws, 1, samples, 4); // ga
+    check_draws(draws + 1, 1, samples + 18, 4); // gb
+    check_draws(draws + 2, 2, samples + 4, 14); // gp
+}
+
+static void test_render_cache_upload_fail(u64 *rng) {
+    fresh(rng);
+
+    u64 now_ms = 1;
+    sprawl_point samples[64];
+    sprawl_camera camera = {
+        .center_x = 0,
+        .center_y = 0,
+        .zoom = 1,
+        .width_px = 800,
+        .height_px = 600,
+    };
+    samples_fill(rng, camera, samples, 64);
+
+    sprawl_draw_gesture ga;
+    stroke_draw(camera, now_ms++, samples, 4, &ga);
+    
+    sprawl_draw_gesture gp;
+    CHECK(board_draw_gesture_begin(&b, &gp, now_ms++, camera, 0x0000, 1.0) == SprawlResult_OK);
+    CHECK(append_all(&gp, samples + 4, 14) == SprawlResult_OK);
+
+    // reject on warm cache
+    reject_uploads = true;  
+    sprawl_chunk_ref visible_chunks[16];
+    visible_chunks[0].stroke_id = ga.id;
+    visible_chunks[0].chunk_index = 0;
+
+    sprawl_rendered_stroke draws[16];
+
+    sprawl_render_frame_args args = {
+        .camera = camera,
+        .renderer_gen = 1,
+        .upload_budget_bytes = UINT64_MAX,
+        .visible_chunks = visible_chunks,
+        .visible_count = 1,
+        .gesture = &gp,
+        .draws_out = draws,
+        .draws_cap = 16,
+    };
+    sprawl_render_frame_info info;
+
+    // both caches warm, upload rejected
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(info.pending);
+    CHECK(info.draw_count == 0);
+    CHECK(uploads_this_frame == 0);
+    CHECK(c.in_flight == 0);
+    CHECK(c_sc.in_flight == 0);
+    
+    SprawlResult r;
+    reject_uploads = false;
+    RUN(&c, r, store_persist(&s));
+    CHECK(r == SprawlResult_OK);
+    cache_drop_all(&c);
+
+    // start a cold cache fetch
+    args.gesture = NULL;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(c.in_flight > 0);
+
+    // reject from top-level resume
+    reject_uploads = true;
+    while (c.in_flight > 0) {
+        cache_poll(&c);
+        CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    }
+    CHECK(c.in_flight == 0);
+    CHECK(info.pending);
+    CHECK(info.draw_count == 0);
+    CHECK(uploads_this_frame == 0);
+
+    // recovery after rejected upload
+    reject_uploads = false;
+    args.gesture = &gp;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK); // both strokes are cached but not uploaded
+    CHECK(!info.pending);
+    CHECK(!info.incomplete);
+    CHECK(info.draw_count == 3);
+    CHECK(uploads_this_frame == 3);
+    check_draws(draws, 1, samples, 4);
+    check_draws(draws + 1, 2, samples + 4, 14);
+}
+
+static void test_render_cache_io_error(u64 *rng) {
+    fresh(rng);
+    u64 now_ms = 1;
+    sprawl_point samples[64];
+    sprawl_camera camera = {
+        .center_x = 0,
+        .center_y = 0,
+        .zoom = 1,
+        .width_px = 800,
+        .height_px = 600,
+    };
+    samples_fill(rng, camera, samples, 64);
+
+    sprawl_draw_gesture ga;
+    stroke_draw(camera, now_ms++, samples, 20, &ga);
+    SprawlResult r;
+    RUN(&c, r, store_persist(&s));
+    CHECK(r == SprawlResult_OK);
+    cache_drop_all(&c);
+
+    sprawl_chunk_ref visible_chunks[16];
+    sprawl_rendered_stroke draws[16];
+
+    visible_chunks[0].stroke_id = ga.id;
+    visible_chunks[0].chunk_index = 0;
+    visible_chunks[1].stroke_id = ga.id;
+    visible_chunks[1].chunk_index = 1;
+
+    sprawl_render_frame_args args = {
+        .camera = camera,
+        .renderer_gen = 1,
+        .upload_budget_bytes = UINT64_MAX,
+        .visible_chunks = visible_chunks,
+        .visible_count = 2,
+        .gesture = NULL,
+        .draws_out = draws,
+        .draws_cap = 16,
+    };
+    sprawl_render_frame_info info;
+
+
+    for (u64 k = 1;; k++) {
+        restart(rng);
+        m.fail_call = m.calls + k;
+
+        r = step_frame(&args, &info);
+        while (r == SprawlResult_OK && info.pending) {
+            cache_poll(&c);
+            r = step_frame(&args, &info);
+        }
+        m.fail_call = 0;
+
+        if (r == SprawlResult_OK) {
+            CHECK(k > 1);
+            CHECK(info.draw_count == 2);
+            check_draws(draws, 2, samples, 20);
+            break;
+        }
+        CHECK(r == SprawlResult_IOError);
+        render_cache_drop_pending(&rc, &b);
+        do {
+            cache_poll(&c);
+            CHECK(step_frame(&args, &info) == SprawlResult_OK);
+        } while (info.pending);
+        CHECK(info.draw_count == 2);
+        check_draws(draws, 2, samples, 20);
+    }
+
+    // io error on scratch preview fetch
+    sprawl_draw_gesture gp;
+    CHECK(board_draw_gesture_begin(&b, &gp, now_ms++, camera, 0x0000, 1.0) == SprawlResult_OK);
+    CHECK(append_all(&gp, samples + 20, 14) == SprawlResult_OK);
+    RUN(&c_sc, r, cache_write_dirty(&c_sc));
+    CHECK(r == SprawlResult_OK);
+    cache_drop_all(&c_sc);
+
+    m_sc.fail_call = m_sc.calls + 1;
+    args.visible_count = 0;
+    args.gesture = &gp;
+    r = step_frame(&args, &info);
+    CHECK(info.pending);
+    while (r == SprawlResult_OK && info.pending) {
+        cache_poll(&c_sc);
+        r = step_frame(&args, &info);
+    }
+    CHECK(r == SprawlResult_IOError);
+    render_cache_drop_pending(&rc, &b);
+    m_sc.fail_call = 0;
+    do {
+        CHECK(step_frame(&args, &info) == SprawlResult_OK);
+        cache_poll(&c_sc);
+    } while (info.pending);
+    CHECK(info.draw_count == 2);
+    check_draws(draws, 2, samples + 20, 14);
+
+    RUN(&c_sc, r, board_draw_gesture_cancel(&b, &gp));
+    CHECK(r == SprawlResult_OK);
+
+
+    // corrupt chunk refs
+    args.gesture = NULL;
+    visible_chunks[0].stroke_id.hlc = 999999;
+    visible_chunks[0].stroke_id.writer = 99;
+    visible_chunks[0].chunk_index = 0;
+    args.visible_count = 1;
+
+    r = step_frame(&args, &info);
+    while (r == SprawlResult_OK && info.pending) {
+        cache_poll(&c);
+        r = step_frame(&args, &info);
+    }
+    CHECK(r == SprawlResult_Corrupt);
+
+    // out-of-bounds chunk index (cold fetch)
+    restart(rng);
+    visible_chunks[0].stroke_id = ga.id;
+    visible_chunks[0].chunk_index = 99;
+    r = step_frame(&args, &info);
+    while (r == SprawlResult_OK && info.pending) {
+        cache_poll(&c);
+        r = step_frame(&args, &info);
+    }
+    CHECK(r == SprawlResult_Corrupt);
+
+    // out-of-bounds chunk index (warm fetch)
+    visible_chunks[0].stroke_id = ga.id;
+    visible_chunks[0].chunk_index = 0;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    while (info.pending) {
+        cache_poll(&c);
+        CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    }
+    visible_chunks[0].chunk_index = 99;
+    CHECK(step_frame(&args, &info) == SprawlResult_Corrupt);
+    
+    visible_chunks[0].stroke_id = ga.id;
+    visible_chunks[0].chunk_index = 0;
+    visible_chunks[1].stroke_id = ga.id;
+    visible_chunks[1].chunk_index = 1;
+    args.visible_count = 2;
+
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    while (info.pending) {
+        cache_poll(&c);
+        CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    }
+    CHECK(info.draw_count == 2);
+    check_draws(draws, 2, samples, 20);
 }
 
 void test_render_cache(u64 seed) {
@@ -1210,4 +1557,7 @@ void test_render_cache(u64 seed) {
     TIMED(test_render_cache_paging(&seed));
     TIMED(test_render_cache_eviction(&seed));
     TIMED(test_render_cache_gesture_preview(&seed));
+    TIMED(test_render_cache_preemption(&seed));
+    TIMED(test_render_cache_upload_fail(&seed));
+    TIMED(test_render_cache_io_error(&seed));
 }
