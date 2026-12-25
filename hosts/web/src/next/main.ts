@@ -3,8 +3,8 @@ import {
     GRAPHICS_OK,
     GRAPHICS_RETRYING,
     type InitMessage,
-    type InMessage,
-    type OutMessage,
+    type WorkerMessage,
+    type MainMessage,
 } from "./messages.ts";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -25,8 +25,9 @@ const offscreen = canvas.transferControlToOffscreen();
 const worker = new Worker(new URL("./worker.js", import.meta.url), {
     type: "module",
 });
+let ioWorker: Worker;
 
-function send(msg: InMessage, transfer: Transferable[] = []) {
+function send(msg: WorkerMessage, transfer: Transferable[] = []) {
     worker.postMessage(msg, transfer);
 }
 
@@ -58,7 +59,7 @@ function updateGraphicsStatus(status: number) {
 }
 
 worker.onmessage = (e) => {
-    const payload = e.data as OutMessage;
+    const payload = e.data as MainMessage;
     switch (payload.type) {
         case "ready": {
             return startup();
@@ -72,6 +73,14 @@ worker.onmessage = (e) => {
         }
         case "lock_unavailable": {
             fileLockedMessage.hidden = false;
+        } break;
+        case "lock_acquired": {
+            const channel = new MessageChannel();
+            ioWorker = new Worker(new URL("./io-worker.js", import.meta.url), {
+                type: 'module',
+            });
+            send({ type: "connect_io", ioPort: channel.port1 }, [channel.port1]);
+            ioWorker.postMessage({ type: "connect_io", ioPort: channel.port2 }, [channel.port2])
         }
     }
 };

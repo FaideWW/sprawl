@@ -2,110 +2,95 @@
 #include <emscripten.h>
 #include <stddef.h>
 #include <string.h>
-#include "bytes.h"
 #include "io.h"
 #include "opfs.h"
 #include "profile.h"
-#include "result.h"
 #include "sprawl_types.h"
 
-EM_JS(i32, opfs_js_read, (u8 *buf, u32 bytes_to_read, double file_offset_bytes), {
-    try {
-        const read_buf = new Uint8Array(HEAPU8.buffer, buf, bytes_to_read);
-        const result = Module.opfsHandle.read(read_buf, { at: file_offset_bytes }); 
-        // if we haven't reached the end of the file after reading zero bytes, it's a read failure
-        if (result === 0 && file_offset_bytes < Module.opfsHandle.getSize()) throw new Error();
-        return result;
-    } catch (e) { 
-        console.error(e);
-        return -1; 
-    }
+static opfs_io *files[2];
+
+EM_JS(void, opfs_js_init, (void), {
+    if (Module.opfsPool) return;
+    Module.ioPort.onmessage = (e) => {
+        const payload = e.data;
+        switch (payload.op) {
+        case 'read': {
+            if (payload.result === 0) HEAPU8.set(new Uint8Array(payload.buf), payload.dstPtr);
+            if (Module.opfsPool.length < 64) Module.opfsPool.push(payload.buf);
+        } break;
+        case 'write': {
+            if (Module.opfsPool.length < 64) Module.opfsPool.push(payload.buf);
+        } break;
+        case 'flush': {} break;
+        }
+        _opfs_on_complete(payload.fileId, payload.tag, payload.result);
+        if (Module.onIoWakeup) Module.onIoWakeup();
+    };
+    Module.opfsPool = [];
 })
 
-EM_JS(i32, opfs_js_write, (u8 *buf, u32 bytes_to_write, double file_offset_bytes), {
-    try { 
-        const write_buf = new Uint8Array(HEAPU8.buffer, buf, bytes_to_write);
-        return Module.opfsHandle.write(write_buf, { at: file_offset_bytes }); 
-    } catch (e) { 
-        console.error(e);
-        if (e.name === "QuotaExceededError") return -2;
-        return -1; 
-    }
+EM_JS(void, opfs_js_read, (u8 file_id, u32 tag, u8 *dst_ptr, u32 buf_cap, f64 file_offset_bytes), {
+    const buf = Module.opfsPool.pop() ?? new ArrayBuffer(buf_cap); 
+    Module.ioPort.postMessage({
+        fileId: file_id,
+        op: 'read',
+        tag: tag,
+        offset: file_offset_bytes, 
+        dstPtr: dst_ptr, 
+        buf: buf,
+    }, [buf]);
 })
 
-EM_JS(i32, opfs_js_flush, (void), {
-    try { 
-        Module.opfsHandle.flush(); return 0; 
-    } catch (e) { 
-        console.error(e);
-        return -1; 
-    }
+EM_JS(void, opfs_js_write, (u8 file_id, u32 tag, u8 *src_ptr, u32 buf_cap, f64 file_offset_bytes), {
+    const buf = Module.opfsPool.pop() ?? new ArrayBuffer(buf_cap); 
+    new Uint8Array(buf).set(HEAPU8.subarray(src_ptr, src_ptr + buf_cap));
+    Module.ioPort.postMessage({
+        fileId: file_id,
+        op: 'write',
+        tag: tag,
+        offset: file_offset_bytes, 
+        srcPtr: src_ptr, 
+        buf: buf,
+    }, [buf]);
 })
 
-void opfs_init(opfs_io *f, sprawl_io_completion *cq, u32 capacity) {
+EM_JS(void, opfs_js_flush, (u8 file_id, u32 tag), {
+    Module.ioPort.postMessage({ fileId: file_id, op: 'flush', tag: tag });
+})
+
+void opfs_init(opfs_io *f, u8 file_id, sprawl_io_completion *cq, u32 capacity) {
     CHECK(cq != NULL);
     CHECK(capacity > 0);
+    CHECK(file_id < 2);
+    opfs_js_init();
+    f->file_id = file_id;
     f->cq = cq;
     f->cq_capacity = capacity;
     f->cq_head = 0;
     f->cq_count = 0;
+    files[file_id] = f;
 }
 
 static void opfs_io_submit(void *ctx, sprawl_io_request *req) {
     opfs_io *f = (opfs_io *)ctx;
     CHECK(req->page_num <= 9007199254740991 / PAGE_SIZE_BYTES); // max double precision
     CHECK(f->cq_count < f->cq_capacity);
-    SprawlResult r = SprawlResult_OK;
     switch (req->op) {
-        case IoOp_Read: {
-            u64 page_offset = (PAGE_SIZE_BYTES * req->page_num);
-            u32 bytes_read = 0;
-
-            while (bytes_read < PAGE_SIZE_BYTES) {
-                i32 result = opfs_js_read(req->page + bytes_read, PAGE_SIZE_BYTES - bytes_read, (double)(page_offset + bytes_read));
-                if (result == -1) {
-                    // OPFS read doesn't report specific errors, so just provide a generic
-                    r = SprawlResult_IOError;
-                    break;
-                } else if (result == 0) {
-                    // EOF; zero the rest of the page and return OK
-                    r = SprawlResult_OK; 
-                    memset(req->page + bytes_read, 0, PAGE_SIZE_BYTES - bytes_read);
-                    break;
-                } else {
-                    bytes_read += (u32)result;
-                }
-            }
-        } break;
-        case IoOp_Write: {
-            u64 page_offset = (PAGE_SIZE_BYTES * req->page_num);
-            u32 bytes_written = 0;
-
-            while (bytes_written < PAGE_SIZE_BYTES) {
-                i32 result = opfs_js_write(req->page + bytes_written, PAGE_SIZE_BYTES - bytes_written, (double)(page_offset + bytes_written));
-                if (result == -2) {
-                    // -2 -> QuotaExceededError
-                    r = SprawlResult_NoSpace;
-                    break;
-                } else if (result <= 0) {
-                    // [-1,0] -> generic error
-                    r = SprawlResult_IOError;
-                    break;
-                } else {
-                    bytes_written += (u32)result;
-                }
-            }
-        } break;
-        case IoOp_Flush: {
-            int result = opfs_js_flush();
-            if (result != 0) r = SprawlResult_IOError;
-        } break;
+        case IoOp_Read: opfs_js_read(f->file_id, req->tag, req->page, PAGE_SIZE_BYTES, (f64)(PAGE_SIZE_BYTES * req->page_num)); break;
+        case IoOp_Write: opfs_js_write(f->file_id, req->tag, req->page, PAGE_SIZE_BYTES, (f64)(PAGE_SIZE_BYTES * req->page_num)); break;
+        case IoOp_Flush: opfs_js_flush(f->file_id, req->tag); break;
         default: CHECK(false);
     }
+}
 
-    sprawl_io_completion *completion = &f->cq[(f->cq_head + f->cq_count++) % f->cq_capacity];
-    completion->result = (u8)r;
-    completion->tag = req->tag;
+EMSCRIPTEN_KEEPALIVE void opfs_on_complete(u8 file_id, u32 tag, u8 result) {
+    CHECK(file_id < 2);
+    opfs_io *f = files[file_id];
+    CHECK(files[file_id] != NULL && f->cq_count < f->cq_capacity);
+    u32 cq_idx = (f->cq_head + f->cq_count) % f->cq_capacity;
+    f->cq[cq_idx].tag = tag;
+    f->cq[cq_idx].result = result;
+    f->cq_count++;
 }
 
 static u32 opfs_io_complete(void *ctx, sprawl_io_completion *out, u32 max) {

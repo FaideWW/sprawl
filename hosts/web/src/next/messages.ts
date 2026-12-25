@@ -18,7 +18,19 @@ export interface TickMessage {
     } | null;
 }
 
-export type InMessage = InitMessage | TickMessage;
+export interface ConnectIOMessage {
+    type: "connect_io";
+    ioPort: MessagePort;
+}
+
+export type WorkerMessage =
+    | InitMessage
+    | ConnectIOMessage
+    | TickMessage;
+
+export interface LockAcquiredMessage {
+    type: "lock_acquired";
+}
 
 export interface ReadyMessage {
     type: "ready";
@@ -33,7 +45,23 @@ export interface LockUnavailableMessage {
     type: "lock_unavailable";
 }
 
-export type OutMessage =
+export interface IOReadyMessage {
+    type: "io_ready";
+    fileIsNew: boolean;
+}
+
+export interface IOOpenErrorMessage {
+    type: "io_open_error";
+    message: string;
+}
+
+export type IOHandshakeMessage =
+    | IOReadyMessage
+    | IOOpenErrorMessage;
+
+export type MainMessage =
     | ReadyMessage
     | FrameAckMessage
+    | LockAcquiredMessage
     | LockUnavailableMessage;
+
