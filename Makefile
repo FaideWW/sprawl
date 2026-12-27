@@ -11,6 +11,7 @@ endif
 
 
 .PHONY: check clean seeds test test-perf web $(HOSTS:%=check-%)
+.DEFAULT_GOAL = check
 MAKEFLAGS += --no-print-directory
 
 check: $(HOSTS:%=check-%)

@@ -12,10 +12,11 @@ export interface InitMessage {
 export interface TickMessage {
     type: "tick";
     now: number;
-    size: {
-        width: number;
-        height: number;
-    } | null;
+    width: number;
+    height: number;
+    cx: number;
+    cy: number;
+    zoom: number;
 }
 
 export interface ConnectIOMessage {
@@ -23,10 +24,42 @@ export interface ConnectIOMessage {
     ioPort: MessagePort;
 }
 
+export interface StrokeBeginMessage {
+    type: "stroke_begin";
+    now: number;
+    cx: number;
+    cy: number;
+    zoom: number;
+    color: number;
+    radiusPx: number;
+}
+
+export interface StrokeMoveMessage {
+    type: "stroke_move";
+    points: Float32Array;
+}
+
+export interface StrokeEndMessage {
+    type: "stroke_end";
+}
+
+export interface StrokeCancelMessage {
+    type: "stroke_cancel";
+}
+
+export interface PersistFlushMessage {
+    type: "persist_flush";
+}
+
 export type WorkerMessage =
     | InitMessage
     | ConnectIOMessage
-    | TickMessage;
+    | TickMessage
+    | StrokeBeginMessage
+    | StrokeMoveMessage
+    | StrokeEndMessage
+    | StrokeCancelMessage
+    | PersistFlushMessage;
 
 export interface LockAcquiredMessage {
     type: "lock_acquired";
@@ -34,6 +67,7 @@ export interface LockAcquiredMessage {
 
 export interface ReadyMessage {
     type: "ready";
+    docId: string;
 }
 
 export interface FrameAckMessage {

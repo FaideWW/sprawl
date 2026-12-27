@@ -1,7 +1,7 @@
 declare const self: DedicatedWorkerGlobalScope;
 
 import EngineModule from "./engine_next.js";
-import { type WorkerMessage, type MainMessage, type IOHandshakeMessage } from "./messages.ts";
+import { type WorkerMessage, type MainMessage, type IOHandshakeMessage, type TickMessage } from "./messages.ts";
 export const engine = await EngineModule();
 
 let tickCounter = 0;
@@ -25,24 +25,26 @@ function init(canvas: OffscreenCanvas, width: number, height: number) {
     engine._engine_init(width, height);
 }
 
-function resize(width: number, height: number) {
-    engine._engine_resize(width, height);
-}
-
-function tick(now: number, size: { width: number; height: number } | null) {
-    if (size !== null) resize(size.width, size.height);
-    const graphics = engine._engine_frame(now);
+function tick(msg: TickMessage) {
+    const graphics = engine._engine_frame(
+        msg.now,
+        msg.width,
+        msg.height,
+        msg.cx,
+        msg.cy,
+        msg.zoom,
+    );
     post({ type: "frame_ack", graphics });
     tickCounter++;
 
-    if (now - lastLogTime >= 1000) {
+    if (msg.now - lastLogTime >= 1000) {
         if (lastLogTime > 0) {
             // console.log(
             //     `ticks: ${tickCounter} - frames: ${engine._engine_frames_presented()}`,
             // );
         }
         tickCounter = 0;
-        lastLogTime = now;
+        lastLogTime = msg.now;
     }
 }
 
@@ -52,8 +54,10 @@ function stepOpen() {
     if (result === 1) { // Pending 
         return;
     } else if (result === 0) { // Ready
-        engine.onIoWakeup = null;
-        post({ type: "ready" });
+        const engineDocId = engine._engine_doc_id();
+        const docId = engine.HEAPU8.subarray(engineDocId, engineDocId + 16).toHex();
+        engine.onIoWakeup = () => engine._engine_step_persist();
+        post({ type: "ready", docId });
     } else {
         console.error("stepOpen failed with result code", result);
         engine.onIoWakeup = null;
@@ -67,7 +71,7 @@ self.onmessage = (e) => {
             return init(payload.canvas, payload.width, payload.height);
         }
         case "tick": {
-            return tick(payload.now, payload.size);
+            return tick(payload);
         }
         case "connect_io": {
             engine.ioPort = payload.ioPort;
@@ -82,7 +86,29 @@ self.onmessage = (e) => {
                 engine._engine_open_begin(payload.fileIsNew);
                 stepOpen();
             }
-        }
+        } break;
+        case 'stroke_begin': {
+            engine._engine_stroke_begin(payload.now, payload.cx, payload.cy, payload.zoom, payload.color, payload.radiusPx);
+        } break;
+        case 'stroke_move': {
+            let remaining = payload.points.length;
+            while (remaining > 0) {
+                const toCopy = Math.min(remaining, 256 * 3);
+                const start = payload.points.length - remaining;
+                engine.HEAPF32.set(payload.points.subarray(start, start + toCopy), engine._engine_sample_buffer() >>> 2);
+                engine._engine_stroke_append(toCopy / 3);
+                remaining -= toCopy;
+            }
+        } break;
+        case 'stroke_end': {
+            engine._engine_stroke_end();
+        } break;
+        case 'stroke_cancel': {
+            engine._engine_stroke_cancel();
+        } break;
+        case 'persist_flush': {
+            engine._engine_persist_flush();
+        } break;
     }
 };
 

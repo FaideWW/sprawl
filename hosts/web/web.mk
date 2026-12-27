@@ -5,8 +5,8 @@ include backends/opfs/opfs.mk
 CC := emcc
 LD := em++
 
-EXPORTS := "['_engine_init', '_engine_resize', '_engine_frame', '_engine_frames_presented', '_engine_open_begin', '_engine_open_step', '_engine_random_buffer']"
-RUNTIME_EXPORTS := "['specialHTMLTargets', 'HEAPU8']"
+EXPORTS := "['_engine_init', '_engine_frame', '_engine_frames_presented', '_engine_open_begin', '_engine_open_step', '_engine_random_buffer', '_engine_doc_id', '_engine_sample_buffer', '_engine_stroke_begin', '_engine_stroke_append', '_engine_stroke_end', '_engine_stroke_cancel', '_engine_persist_flush', '_engine_step_persist']"
+RUNTIME_EXPORTS := "['specialHTMLTargets', 'HEAPU8', 'HEAPF32']"
 
 CFLAGS := -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wwrite-strings \
 		  -Wconversion -Wsign-conversion -Wstrict-prototypes \
