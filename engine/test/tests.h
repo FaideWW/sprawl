@@ -19,7 +19,7 @@ void test_board(u64 seed);
 void test_scratch(u64 seed);
 void test_render_cache(u64 seed);
 
-static f64 now_s(void) {
+static inline f64 now_s(void) {
     struct timespec ts;
     timespec_get(&ts, TIME_UTC);
     return (f64)ts.tv_sec + (f64)ts.tv_nsec * 1e-9;

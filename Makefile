@@ -10,7 +10,7 @@ JOBS := $(shell nproc)
 endif
 
 
-.PHONY: check clean seeds test test-perf web $(HOSTS:%=check-%)
+.PHONY: check clean seeds test test-perf bench web $(HOSTS:%=check-%)
 .DEFAULT_GOAL = check
 MAKEFLAGS += --no-print-directory
 
@@ -21,7 +21,7 @@ check: $(HOSTS:%=check-%)
 $(HOSTS:%=check-%): check-%:
 	@$(MAKE) -j$(JOBS) -f hosts/$*/$*.mk check
 
-clean test test-perf:
+clean test test-perf bench:
 	@$(MAKE) -j$(JOBS) -f hosts/test/test.mk $@ 
 
 seeds:

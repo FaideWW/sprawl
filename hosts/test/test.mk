@@ -19,8 +19,7 @@ CFLAGS := -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wwrite-strings \
 		  -Wmissing-prototypes -Wvla -Werror \
 		  -g -fno-omit-frame-pointer \
 		  $(ENGINE_CFLAGS) \
-		  $(ENGINE_INC) $(ENGINE_TEST_INC) $(POSIX_FILE_IO_INC) $(POSIX_FILE_IO_TEST_INC) \
-		  -DSPRAWL_PROFILE_TEST
+		  $(ENGINE_INC) $(ENGINE_TEST_INC) $(POSIX_FILE_IO_INC) $(POSIX_FILE_IO_TEST_INC)
 
 ifeq ($(UNAME_M),x86_64)
 CFLAGS += -msse4.2
@@ -39,11 +38,13 @@ CFLAGS_GDB := -O0
 HDR := $(ENGINE_HDR) $(ENGINE_TEST_HDR) $(POSIX_FILE_IO_HDR) $(POSIX_FILE_IO_TEST_HDR) 
 
 CORE_SRC := $(ENGINE_SRC) $(ENGINE_TEST_SRC) hosts/test/test_main.c
+BENCH_SRC := $(ENGINE_SRC) hosts/test/bench_main.c
 POSIX_FILE_IO_BIN_SRC := $(ENGINE_SRC) $(POSIX_FILE_IO_SRC) $(POSIX_FILE_IO_TEST_SRC) hosts/test/test_posix_file_io_main.c
 
 DEBUG := build/native/debug_$(CRC)
 PERF := build/native/perf_$(CRC)
 GDB := build/native/gdb_$(CRC)
+BENCH := build/native/bench_$(CRC)
 
 ENGINE_OBJ := $(ENGINE_SRC:%.c=$(DEBUG)/%.o)
 ALLOWED_SYMS := ^(__asan_.*|__ubsan_.*|memcpy|memmove|memset|memcmp|sprawl_panic)$$
@@ -97,24 +98,31 @@ check-syms: $(DEBUG)/engine_all.o
 
 $(DEBUG)/%.o: %.c $(HDR)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(CFLAGS_DEBUG) -c $< -o $@
+	$(CC) $(CFLAGS) $(CFLAGS_DEBUG) -DSPRAWL_PROFILE_TEST -c $< -o $@
 
 $(DEBUG)/test_%:
 	$(CC) $(CFLAGS) $(CFLAGS_DEBUG) $^ -o $@ 
 
 $(PERF)/%.o: %.c $(HDR)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(CFLAGS_PERF) -c $< -o $@
+	$(CC) $(CFLAGS) $(CFLAGS_PERF) -DSPRAWL_PROFILE_TEST -c $< -o $@
 
 $(PERF)/test_%:
 	$(CC) $(CFLAGS) $(CFLAGS_PERF) $^ -o $@ 
 
 $(GDB)/%.o: %.c $(HDR)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(CFLAGS_GDB) -c $< -o $@
+	$(CC) $(CFLAGS) $(CFLAGS_GDB) -DSPRAWL_PROFILE_TEST -c $< -o $@
 
 $(GDB)/test_%:
 	$(CC) $(CFLAGS) $(CFLAGS_GDB) $^ -o $@ 
+
+$(BENCH)/%.o: %.c $(HDR)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(CFLAGS_PERF) -DSPRAWL_PROFILE_BROWSER -c $< -o $@
+
+$(BENCH)/bench: $(BENCH_SRC:%.c=$(BENCH)/%.o)
+	$(CC) $(CFLAGS) $(CFLAGS_PERF) $^ -lm -o $@ 
 
 test: $(BINS:%=$(DEBUG)/%) 
 	for b in $(BINS); do \
@@ -133,7 +141,10 @@ test-perf: $(BINS:%=$(PERF)/%)
 # test-gdb: $(BINS:%=$(GDB)/%)
 # 	for b in $^; do gdb ./$$b -q --batch -nh -return-child-result -ex "set debuginfod enabled off" -ex "b sprawl_panic" -ex "run $(SEED) > /dev/null" -ex "bt full 5" -ex "kill" || exit 1; done
 
-check: $(BINS:%=$(DEBUG)/%) check-syms
+bench: $(BENCH)/bench
+	./$(BENCH)/bench $(ARGS)
+
+check: $(BINS:%=$(DEBUG)/%) check-syms $(BENCH)/bench
 
 seeds: $(SEED_RUNS)
 	@echo "$(words $(SEEDS)) seeds passed"
@@ -144,4 +155,4 @@ $(SEED_RUNS): seed-%: $(BINS:%=$(DEBUG)/%)
 clean:
 	rm -rf build/
 
-.PHONY: check clean seeds test test-perf check-syms
+.PHONY: check clean seeds test test-perf bench check-syms
