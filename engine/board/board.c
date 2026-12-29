@@ -761,17 +761,17 @@ static bool view_reproject(sprawl_view_query *q, sprawl_spatial_key found, spraw
     return false;
 }
 
-SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 max_seeks, bool *done_out) {
+SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 max_seeks) {
     CHECK(max_seeks >= 1);
     CHECK(q->state == SprawlViewQueryState_Seek || q->state == SprawlViewQueryState_CheckVisible);
     sprawl_tree *spatial = &b->d->s->trees[BoardTable_Spatial];
-    *done_out = false;
+    bool done = false;
     bool found_out;
     u32 seeks = 0;
     while (seeks < max_seeks) {
         if (q->state == SprawlViewQueryState_Seek) {
             if (q->key_exhausted) {
-                *done_out = true;
+                done = true;
                 break;
             }
             SprawlResult r = doc_op_read_begin(b->d, BoardStep_ViewSeek, RESERVE_SEEK);
@@ -788,7 +788,7 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
 
             // if we found nothing else, we're done
             if (!found_out) {
-                *done_out = true;
+                done = true;
                 q->key_exhausted = true;
                 break;
             }
@@ -815,7 +815,7 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
                 
                 // re-project the view to the new level 
                 if (view_reproject(q, found, &next_key, &seek_forward)) {
-                    *done_out = true;
+                    done = true;
                     q->key_exhausted = true;
                     break;
                 }
@@ -833,7 +833,7 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
                     // we are below the view; seek to the next level (or return)
 
                     if (q->level == 64) {
-                        *done_out = true;
+                        done = true;
                         q->key_exhausted = true;
                         break;
                     }
@@ -855,7 +855,7 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
 
                     if (tile_eq(found.cell_y, q->qy1)) {
                         if (q->level == 64) {
-                            *done_out = true;
+                            done = true;
                             q->key_exhausted = true;
                             break;
                         }
@@ -902,7 +902,7 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
 
             if (skip) {
                 if (q->key_exhausted) {
-                    *done_out = true;
+                    done = true;
                     break;
                 }
                 continue;
@@ -928,7 +928,7 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
             if (visible_out) {
                 if (q->count == q->cap) {
                     q->incomplete = true;
-                    *done_out = true;
+                    done = true;
                     break;
                 }
 
@@ -940,19 +940,19 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
 
             q->state = SprawlViewQueryState_Seek;
             if (q->key_exhausted) {
-                *done_out = true;
+                done = true;
                 break;
             }
         }
     }
 
-    if (*done_out) {
+    if (done) {
         q->state = SprawlViewQueryState_Done;
         ref_sort(q->out, q->count);
         return SprawlResult_OK;
     }
  
-    return SprawlResult_OK;
+    return SprawlResult_Continue;
 }
 
 bool camera_validate(const sprawl_camera camera) {

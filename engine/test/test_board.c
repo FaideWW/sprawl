@@ -691,8 +691,7 @@ static void view_query_corrupt(sprawl_view_bounds view) {
     sprawl_chunk_ref out[1];
     SprawlResult r = board_view_query_init(&q, view, out, 1);
     CHECK(r == SprawlResult_OK);
-    bool done;
-    RUN(&c, r, board_view_query_step(&b, &q, 100, &done));
+    RUN(&c, r, board_view_query_step(&b, &q, 100));
     CHECK(r == SprawlResult_Corrupt);
 }
 
@@ -1026,26 +1025,22 @@ static void check_model(u64 *rng) {
     view.max_y = (f64)(y0 < y1 ? y1 : y0);
 
     sprawl_view_query q;
-    bool done;
     memset(view_out, 0, sizeof(view_out));
     memset(view_out2, 0, sizeof(view_out2));
     r = board_view_query_init(&q, view, view_out, MODEL_STROKES_MAX * CHUNKS_MAX);
     CHECK(r == SprawlResult_OK);
-    RUN(&c, r, board_view_query_step(&b, &q, UINT32_MAX, &done));
+    RUN(&c, r, board_view_query_step(&b, &q, UINT32_MAX));
     CHECK(r == SprawlResult_OK);
-    CHECK(done);
     CHECK(!q.incomplete);
     check_view_query(q, view, view_out);
     
-    done = false;
     sprawl_view_query q2;
     r = board_view_query_init(&q2, view, view_out2, MODEL_STROKES_MAX * CHUNKS_MAX);
     CHECK(r == SprawlResult_OK);
-    while (!done) {
-        RUN(&c, r, board_view_query_step(&b, &q2, 4, &done));
-        CHECK(r == SprawlResult_OK);
-    }
-    CHECK(done);
+    do {
+        RUN(&c, r, board_view_query_step(&b, &q2, 4));
+    } while (r == SprawlResult_Continue);
+    CHECK(r == SprawlResult_OK);
     CHECK(q.count == q2.count);
     CHECK(q.incomplete == q2.incomplete);
     CHECK(memcmp(view_out, view_out2, sizeof(view_out)) == 0);
@@ -1291,13 +1286,11 @@ static void test_board_io_error(u64 *rng) {
 
     sprawl_view_bounds view = {-1000, 1000, -1000, 1000};
     sprawl_view_query q_ref;
-    bool done;
     memset(view_out, 0, sizeof(view_out));
     r = board_view_query_init(&q_ref, view, view_out, MODEL_STROKES_MAX * CHUNKS_MAX);
     CHECK(r == SprawlResult_OK);
-    RUN(&c, r, board_view_query_step(&b, &q_ref, UINT32_MAX, &done));
+    RUN(&c, r, board_view_query_step(&b, &q_ref, UINT32_MAX));
     CHECK(r == SprawlResult_OK);
-    CHECK(done);
     CHECK(q_ref.count > 0);
     
     for (u64 k = 1;; k++) {
@@ -1309,11 +1302,9 @@ static void test_board_io_error(u64 *rng) {
 
         u64 fail_at = m.calls + k;
         m.fail_call = fail_at;
-        done = false;
-        while (!done) {
-            RUN(&c, r, board_view_query_step(&b, &q, 2, &done));
-            if (r != SprawlResult_OK) break;
-        }
+        do {
+            RUN(&c, r, board_view_query_step(&b, &q, 2));
+        } while (r == SprawlResult_Continue);
         m.fail_call = 0;
         if (r == SprawlResult_OK) {
             CHECK(m.calls < fail_at);
@@ -1323,10 +1314,10 @@ static void test_board_io_error(u64 *rng) {
             break;
         }
         CHECK(r == SprawlResult_IOError);
-        while (!done) {
-            RUN(&c, r, board_view_query_step(&b, &q, 2, &done));
-            CHECK(r == SprawlResult_OK);
-        }
+        do {
+            RUN(&c, r, board_view_query_step(&b, &q, 2));
+        } while (r == SprawlResult_Continue);
+        CHECK(r == SprawlResult_OK);
         CHECK(q.count == q_ref.count);
         CHECK(memcmp(view_out2, view_out, sizeof(view_out2)) == 0);
     }
@@ -1436,11 +1427,11 @@ static void test_board_io_error(u64 *rng) {
     
 }
 
-static sprawl_view_query query_view(sprawl_view_bounds view, sprawl_chunk_ref *out, u32 out_cap, bool *done_out) {
+static sprawl_view_query query_view(sprawl_view_bounds view, sprawl_chunk_ref *out, u32 out_cap) {
     sprawl_view_query q;
     SprawlResult r = board_view_query_init(&q, view, out, out_cap);
     CHECK(r == SprawlResult_OK);
-    RUN(&c, r, board_view_query_step(&b, &q, 100, done_out));
+    RUN(&c, r, board_view_query_step(&b, &q, 100));
     CHECK(r == SprawlResult_OK);
     CHECK(q.state == SprawlViewQueryState_Done);
     return q;
@@ -1450,11 +1441,9 @@ static void test_board_view_query(u64 *rng) {
     fresh(rng);
 
     SprawlResult r;
-    bool done;
     sprawl_chunk_ref out[64];
     sprawl_view_bounds view = { .min_x = -100, .max_x = 100, .min_y = -100, .max_y = 100 };
-    sprawl_view_query q = query_view(view, out, 64, &done);
-    CHECK(done);
+    sprawl_view_query q = query_view(view, out, 64);
     CHECK(!q.incomplete);
     CHECK(q.count == 0);
 
@@ -1490,29 +1479,29 @@ static void test_board_view_query(u64 *rng) {
     }
 
     // disjoint views
-    q = query_view((sprawl_view_bounds){106.1, 107.0, 100.0, 105.0}, out, 64, &done);
-    CHECK(done); CHECK(!q.incomplete); CHECK(q.count == 0);
+    q = query_view((sprawl_view_bounds){106.1, 107.0, 100.0, 105.0}, out, 64);
+    CHECK(!q.incomplete); CHECK(q.count == 0);
 
-    q = query_view((sprawl_view_bounds){98.0, 98.9, 100.0, 105.0}, out, 64, &done);
-    CHECK(done); CHECK(!q.incomplete); CHECK(q.count == 0);
+    q = query_view((sprawl_view_bounds){98.0, 98.9, 100.0, 105.0}, out, 64);
+    CHECK(!q.incomplete); CHECK(q.count == 0);
 
-    q = query_view((sprawl_view_bounds){100.0, 105.0, 106.1, 107.0}, out, 64, &done);
-    CHECK(done); CHECK(!q.incomplete); CHECK(q.count == 0);
+    q = query_view((sprawl_view_bounds){100.0, 105.0, 106.1, 107.0}, out, 64);
+    CHECK(!q.incomplete); CHECK(q.count == 0);
 
-    q = query_view((sprawl_view_bounds){100.0, 105.0, 98.0, 98.9}, out, 64, &done);
-    CHECK(done); CHECK(!q.incomplete); CHECK(q.count == 0);
+    q = query_view((sprawl_view_bounds){100.0, 105.0, 98.0, 98.9}, out, 64);
+    CHECK(!q.incomplete); CHECK(q.count == 0);
 
-    q = query_view((sprawl_view_bounds){-107.0, -106.1, -105.0, -100.0}, out, 64, &done);
-    CHECK(done); CHECK(!q.incomplete); CHECK(q.count == 0);
+    q = query_view((sprawl_view_bounds){-107.0, -106.1, -105.0, -100.0}, out, 64);
+    CHECK(!q.incomplete); CHECK(q.count == 0);
 
-    q = query_view((sprawl_view_bounds){-98.9, -98.0, -105.0, -100.0}, out, 64, &done);
-    CHECK(done); CHECK(!q.incomplete); CHECK(q.count == 0);
+    q = query_view((sprawl_view_bounds){-98.9, -98.0, -105.0, -100.0}, out, 64);
+    CHECK(!q.incomplete); CHECK(q.count == 0);
 
-    q = query_view((sprawl_view_bounds){-105.0, -100.0, -107.0, -106.1}, out, 64, &done);
-    CHECK(done); CHECK(!q.incomplete); CHECK(q.count == 0);
+    q = query_view((sprawl_view_bounds){-105.0, -100.0, -107.0, -106.1}, out, 64);
+    CHECK(!q.incomplete); CHECK(q.count == 0);
 
-    q = query_view((sprawl_view_bounds){-105.0, -100.0, -98.9, -98.0}, out, 64, &done);
-    CHECK(done); CHECK(!q.incomplete); CHECK(q.count == 0);
+    q = query_view((sprawl_view_bounds){-105.0, -100.0, -98.9, -98.0}, out, 64);
+    CHECK(!q.incomplete); CHECK(q.count == 0);
 
 
     restart(rng);
@@ -1523,20 +1512,17 @@ static void test_board_view_query(u64 *rng) {
     CHECK(r == SprawlResult_OK);
 
     // deduplication: all four cells
-    q = query_view((sprawl_view_bounds){ -5.0, 5.0, -5.0, 5.0 }, out, 64, &done);
-    CHECK(done); 
+    q = query_view((sprawl_view_bounds){ -5.0, 5.0, -5.0, 5.0 }, out, 64);
     CHECK(!q.incomplete);
     CHECK(q.count == 1);
 
     // deduplication: bottom right cell only
-    q = query_view((sprawl_view_bounds){ 0.5, 5.0, 0.5, 5.0 }, out, 64, &done);
-    CHECK(done); 
+    q = query_view((sprawl_view_bounds){ 0.5, 5.0, 0.5, 5.0 }, out, 64);
     CHECK(!q.incomplete);
     CHECK(q.count == 1);
 
     // AABB cull
-    q = query_view((sprawl_view_bounds){ 6.1, 9.0, -5.0, 5.0 }, out, 64, &done);
-    CHECK(done); 
+    q = query_view((sprawl_view_bounds){ 6.1, 9.0, -5.0, 5.0 }, out, 64);
     CHECK(!q.incomplete);
     CHECK(q.count == 0);
 
@@ -1557,8 +1543,7 @@ static void test_board_view_query(u64 *rng) {
     RUN(&c, r, board_stroke_chunk(&b, id, &rec, 0, chunk_points, 4));
     CHECK(r == SprawlResult_OK);
 
-    q = query_view((sprawl_view_bounds){ -5.0, 5.0, -5.0, 5.0 }, out, 64, &done);
-    CHECK(done); 
+    q = query_view((sprawl_view_bounds){ -5.0, 5.0, -5.0, 5.0 }, out, 64);
     CHECK(!q.incomplete);
     CHECK(q.count == 0);
 
@@ -1566,8 +1551,7 @@ static void test_board_view_query(u64 *rng) {
     RUN(&c, r, board_stroke_finish(&b, id, &dot));
     CHECK(r == SprawlResult_OK);
 
-    q = query_view((sprawl_view_bounds){ -5.0, 5.0, -5.0, 5.0 }, out, 64, &done);
-    CHECK(done); 
+    q = query_view((sprawl_view_bounds){ -5.0, 5.0, -5.0, 5.0 }, out, 64);
     CHECK(!q.incomplete);
     CHECK(q.count == 1);
 
@@ -1610,8 +1594,7 @@ static void test_board_view_query(u64 *rng) {
     CHECK(r == SprawlResult_OK);
 
     // strokes return in insert order 
-    q = query_view((sprawl_view_bounds){ -10, 10, -10, 10}, out, 4, &done);
-    CHECK(done); 
+    q = query_view((sprawl_view_bounds){ -10, 10, -10, 10}, out, 4);
     CHECK(!q.incomplete);
     CHECK(q.count == 4);
     CHECK(sprawl_id_eq(out[0].stroke_id, fine_1));
@@ -1620,8 +1603,7 @@ static void test_board_view_query(u64 *rng) {
     CHECK(sprawl_id_eq(out[3].stroke_id, coarse_1));
 
     // coarse-first truncation (coarse G strokes are returned first if the seek doesn't complete)
-    q = query_view((sprawl_view_bounds){ -10, 10, -10, 10}, out, 2, &done);
-    CHECK(done); 
+    q = query_view((sprawl_view_bounds){ -10, 10, -10, 10}, out, 2);
     CHECK(q.incomplete);
     CHECK(q.count == 2);
     CHECK(sprawl_id_eq(out[0].stroke_id, coarse_2));
@@ -1630,28 +1612,24 @@ static void test_board_view_query(u64 *rng) {
     // resumability and staged reads
     persist_ok();
     cache_drop_all(&c);
-    done = false;
     memset(out, 0, sizeof(out));
     r = board_view_query_init(&q, view, out, 2);
     CHECK(r == SprawlResult_OK);
     u32 steps = 0;
-    while (!done) {
-        RUN(&c, r, board_view_query_step(&b, &q, 1, &done));
-        CHECK(r == SprawlResult_OK);
-        if (!done) {
+    do {
+        RUN(&c, r, board_view_query_step(&b, &q, 1));
+        if (r == SprawlResult_Continue) {
             CHECK(q.state != SprawlViewQueryState_Done);
             CHECK(!q.incomplete);
-        } else {
-            CHECK(q.state == SprawlViewQueryState_Done);
-            CHECK(q.incomplete);
         }
         steps++;
-    }
+    } while (r == SprawlResult_Continue);
+    CHECK(r == SprawlResult_OK);
+    CHECK(q.state == SprawlViewQueryState_Done);
     CHECK(steps > 1);
     CHECK(q.count == q.cap);
     CHECK(sprawl_id_eq(out[0].stroke_id, coarse_2));
     CHECK(sprawl_id_eq(out[1].stroke_id, coarse_1));
-    CHECK(done);
     CHECK(q.incomplete);
 }
 

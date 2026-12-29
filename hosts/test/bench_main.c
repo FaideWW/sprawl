@@ -336,16 +336,15 @@ static u32 run_query(f64 cx, f64 cy, f64 zoom, u64 *steps_out, bool *incomplete_
         .max_y = cy + half_h,
     };
 
-    bool done = false;
-    SprawlResult r;
     CHECK(board_view_query_init(&q, view, vis, VIEW_CHUNKS_MAX) == SprawlResult_OK);
+    SprawlResult r;
     *steps_out = 0;
-    while (!done) {
-        RUN(&c, r, board_view_query_step(&b, &q, 512, &done));
-        CHECK(r == SprawlResult_OK);
+    do {
+        RUN(&c, r, board_view_query_step(&b, &q, 512));
         (*steps_out)++;
-    }
+    } while (r == SprawlResult_Continue);
 
+    CHECK(r == SprawlResult_OK);
     CHECK(q.count > 0);
     vis_count = q.count;
 

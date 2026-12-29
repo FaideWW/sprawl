@@ -270,7 +270,7 @@ SprawlResult board_draw_init(sprawl_board *b, sprawl_draw_op *op, u64 now_ms, sp
 SprawlResult board_draw_step(sprawl_board *b, sprawl_draw_op *op);
 
 SprawlResult board_view_query_init(sprawl_view_query *q, sprawl_view_bounds view, sprawl_chunk_ref *out, u32 cap);
-SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 max_seeks, bool *done_out);
+SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 max_seeks);
 
 SprawlResult board_draw_gesture_begin(sprawl_board *b, sprawl_draw_gesture *g, u64 now_ms, sprawl_camera camera, u32 color, f32 radius_px);
 SprawlResult board_draw_gesture_append(sprawl_board *b, sprawl_draw_gesture *g, const sprawl_point *samples, u32 sample_count, u32 *consumed_out);

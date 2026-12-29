@@ -369,14 +369,14 @@ EngineGraphics engine_frame(f64 now_ms, u32 w, u32 h, f64 cx, f64 cy, f64 zoom) 
                 }
 
                 if (vq_active) {
-                    bool done;
-                    SprawlResult r = board_view_query_step(&board, &vq, 512, &done);
-                    if (r == SprawlResult_OK && done) {
+                    SprawlResult r = board_view_query_step(&board, &vq, 512);
+                    if (r == SprawlResult_OK) {
                         memcpy(vis, vis_staging, vq.count * sizeof(sprawl_chunk_ref));
                         vis_count = vq.count;
                         vq_active = false;
+                    } else if (r != SprawlResult_Continue && r != SprawlResult_Pending) { 
+                        vq_active = false; 
                     }
-                    if (r != SprawlResult_OK && r != SprawlResult_Pending) vq_active = false;
                 }
             }
 

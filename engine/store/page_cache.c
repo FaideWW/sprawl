@@ -8,7 +8,7 @@
 
 #define CACHE_COMPLETION_BUFFER_SIZE 256
 
-static void submit(sprawl_cache *c, sprawl_io_request *r) {
+static void request_io(sprawl_cache *c, sprawl_io_request *r) {
     c->io.submit(c->io.ctx, r);
     c->in_flight++;
 }
@@ -37,7 +37,7 @@ static void write_slot(sprawl_cache *c, u32 idx) {
         .page = c->pages[idx],
     };
 
-    submit(c, &r);
+    request_io(c, &r);
     c->slots[idx].state = SlotState_Writing;
 }
 
@@ -158,7 +158,7 @@ SprawlResult cache_pin(sprawl_cache *c, u64 page_num, PageKind kind, u8 table, u
             .page = c->pages[idx],
             .tag = idx,
         };
-        submit(c, &r);
+        request_io(c, &r);
     }
 
     sprawl_cache_slot *slot = &c->slots[idx];
@@ -342,7 +342,7 @@ SprawlResult cache_raw(sprawl_cache *c, IoOp op, u64 page_num, u8 *buf) {
             .page_num = page_num,
             .tag = CACHE_TAG_RAW,
         };
-        submit(c, &r);
+        request_io(c, &r);
         c->raw_state = RawState_InFlight;
         return SprawlResult_Pending;
     }

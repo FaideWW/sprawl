@@ -4,13 +4,14 @@
 #include "sprawl_types.h"
 
 typedef enum {
-    SprawlResult_OK = 0,
-    SprawlResult_Pending = 1,
-    SprawlResult_IOError = 2,
-    SprawlResult_NoSpace = 3,
-    SprawlResult_Corrupt = 4,
-    SprawlResult_TableFull = 5,
-    SprawlResult_Invalid = 6,
+    SprawlResult_OK         = 0,    // host-invariant (do not change)
+    SprawlResult_Pending    = 1,    // host-invariant (do not change)
+    SprawlResult_IOError    = 2,    // host-invariant (do not change)
+    SprawlResult_NoSpace    = 3,    // host-invariant (do not change)
+    SprawlResult_Corrupt    = 4,
+    SprawlResult_TableFull  = 5,
+    SprawlResult_Invalid    = 6,
+    SprawlResult_Continue   = 7,
 } SprawlResult;
 
 // higher -> more severe
