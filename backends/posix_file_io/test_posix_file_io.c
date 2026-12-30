@@ -1,4 +1,4 @@
-#define _XOPEN_SOURCE_700 // enable mkstemp, setrlimit, SIGXFSZ
+#define _XOPEN_SOURCE 700 // enable mkstemp, setrlimit, SIGXFSZ
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/resource.h>
@@ -315,6 +315,7 @@ static void test_pfio_full_store(u64 *rng) {
     sprawl_cache c = {0};
     sprawl_table tables[STORE_TABLES_MAX];
     sprawl_cache_slot slots[STORE_CACHE_SLOTS_MIN];
+    sprawl_cache_bucket buckets[CACHE_BUCKETS(STORE_CACHE_SLOTS_MIN)];
     u8 pages[STORE_CACHE_SLOTS_MIN][PAGE_SIZE_BYTES];
     u8 doc_id[16] = {0};
     doc_id[0] = 0xFF;
@@ -325,7 +326,7 @@ static void test_pfio_full_store(u64 *rng) {
         tables[i].value_size = TABLE_VALUE_SIZE;
     }
 
-    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, io);   
+    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, buckets, CACHE_BUCKETS(STORE_CACHE_SLOTS_MIN), io);   
 
     SprawlResult r;
     RUN(&c, r, store_open(&s, &c, tables, STORE_TABLES_MAX));
@@ -349,7 +350,7 @@ static void test_pfio_full_store(u64 *rng) {
     CHECK(r == SprawlResult_OK);
 
     memset(&s, 0, sizeof(sprawl_store));
-    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, io);
+    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, buckets, CACHE_BUCKETS(STORE_CACHE_SLOTS_MIN), io);
     RUN(&c, r, store_open(&s, &c, tables, STORE_TABLES_MAX));
     CHECK(r == SprawlResult_OK);
     

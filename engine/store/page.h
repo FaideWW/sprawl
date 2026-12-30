@@ -7,6 +7,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "bytes.h" 
 #include "result.h"
 #include "sprawl_types.h"
 
@@ -25,10 +26,10 @@
 */ 
 #define PAGE_HEADER_SIZE_BYTES 32 
 
-#define PAGE_LEVEL(n) (u8)(*((n)+6))
-#define PAGE_COUNT(n) (get_u16le((n) + 8))
-#define PAGE_PAGENUM(n) (get_u64le((n) + 16))
-#define PAGE_GENERATION(n) (get_u64le((n) + 24))
+static inline u8 PAGE_LEVEL(const u8 *page)         { return (u8)(*(page+6)); }
+static inline u16 PAGE_COUNT(const u8 *page)        { return get_u16le(page + 8); }
+static inline u64 PAGE_PAGENUM(const u8 *page)      { return get_u64le(page + 16); }
+static inline u64 PAGE_GENERATION(const u8 *page)   { return get_u64le(page + 24); }
 
 typedef enum {
     PageKind_Invalid = 0,

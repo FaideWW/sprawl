@@ -19,8 +19,9 @@ _Static_assert(TEST_CACHE_SLOTS_MAX >= STORE_CACHE_SLOTS_MIN, "arrays too small 
 #define STEP_FREES_MAX (2 * STEP_ALLOCS_MAX)
 #define CHAIN_STEPS (4 * FL_CAP / (STEP_ALLOCS_MAX + STEP_FREES_MAX) + 1)
 
-static sprawl_cache_slot slots[TEST_CACHE_SLOTS_MAX];
 static u8 pages[TEST_CACHE_SLOTS_MAX][PAGE_SIZE_BYTES];
+static sprawl_cache_slot slots[TEST_CACHE_SLOTS_MAX];
+static sprawl_cache_bucket buckets[CACHE_BUCKETS(TEST_CACHE_SLOTS_MAX)];
 static sprawl_freelist f;
 static sprawl_cache c;
 static mem_io m;
@@ -116,7 +117,7 @@ static void step(u64 *rng, u32 allocs, u32 frees) {
 static void test_fl_init(u64 *rng) {
     mem_io_init(&m, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
     sprawl_io io = mem_io_adapter(&m);
-    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, io);
+    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, buckets, CACHE_BUCKETS(STORE_CACHE_SLOTS_MIN), io);
     c.generation = 2;
     CHECK(freelist_init(&f, &c, (fl_cursor){0,0}, 2) == SprawlResult_OK);
     a = freelist_alloc(&f);

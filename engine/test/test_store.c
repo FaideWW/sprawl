@@ -25,8 +25,9 @@
 static mem_io m;
 
 // cache
-static sprawl_cache_slot slots[TEST_CACHE_SLOTS_MAX];
 static u8 pages[TEST_CACHE_SLOTS_MAX][PAGE_SIZE_BYTES];
+static sprawl_cache_slot slots[TEST_CACHE_SLOTS_MAX];
+static sprawl_cache_bucket buckets[CACHE_BUCKETS(TEST_CACHE_SLOTS_MAX)];
 static sprawl_cache c;
 static sprawl_store s;
 
@@ -51,7 +52,7 @@ static u32 patch_case;
 // reset store state
 static void restart(void) {
     memset(&s, 0, sizeof(s));
-    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, mem_io_adapter(&m));
+    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, buckets, CACHE_BUCKETS(STORE_CACHE_SLOTS_MIN), mem_io_adapter(&m));
 }
 
 // reset model state

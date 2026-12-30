@@ -26,6 +26,7 @@
 // fixtures
 static u8 pages[BOARD_CACHE_SLOTS][PAGE_SIZE_BYTES];
 static sprawl_cache_slot slots[BOARD_CACHE_SLOTS];
+static sprawl_cache_bucket buckets[CACHE_BUCKETS(BOARD_CACHE_SLOTS)];
 static sprawl_table tables[BOARD_TABLE_COUNT];
 static sprawl_cache c;
 static sprawl_store s;
@@ -37,6 +38,7 @@ static sprawl_board b;
 static mem_io m_sc;
 static u8 pages_sc[SCRATCH_CACHE_SLOTS][PAGE_SIZE_BYTES];
 static sprawl_cache_slot slots_sc[SCRATCH_CACHE_SLOTS];
+static sprawl_cache_bucket buckets_sc[CACHE_BUCKETS(SCRATCH_CACHE_SLOTS)];
 static sprawl_cache c_sc;
 static sprawl_table tables_sc[SCRATCH_TABLE_COUNT];
 static sprawl_scratch sc;
@@ -145,7 +147,7 @@ static void test_tile_math(void) {
 
 static void restart(u64 *rng) {
     memset(&s, 0, sizeof(s));
-    cache_init(&c, pages, slots, BOARD_CACHE_SLOTS, mem_io_adapter(&m));
+    cache_init(&c, pages, slots, BOARD_CACHE_SLOTS, buckets, CACHE_BUCKETS(BOARD_CACHE_SLOTS), mem_io_adapter(&m));
     board_tables(tables);
     SprawlResult r;
     RUN(&c, r, store_open(&s, &c, tables, BOARD_TABLE_COUNT));
@@ -156,7 +158,7 @@ static void restart(u64 *rng) {
     writer_count++;
 
     mem_io_init(&m_sc, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
-    cache_init(&c_sc, pages_sc, slots_sc, SCRATCH_CACHE_SLOTS, mem_io_adapter(&m_sc));
+    cache_init(&c_sc, pages_sc, slots_sc, SCRATCH_CACHE_SLOTS, buckets_sc, CACHE_BUCKETS(SCRATCH_CACHE_SLOTS), mem_io_adapter(&m_sc));
     scratch_init(&sc, &c_sc, tables_sc, SCRATCH_TABLE_COUNT);
 
     board_init(&b, &d, &sc);
@@ -165,7 +167,7 @@ static void restart(u64 *rng) {
 static void fresh(u64 *rng) {
     mem_io_init(&m, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
     memset(&s, 0, sizeof(s));
-    cache_init(&c, pages, slots, BOARD_CACHE_SLOTS, mem_io_adapter(&m));
+    cache_init(&c, pages, slots, BOARD_CACHE_SLOTS, buckets, CACHE_BUCKETS(BOARD_CACHE_SLOTS), mem_io_adapter(&m));
     board_tables(tables);
 
     u8 doc_id[16];
@@ -181,7 +183,7 @@ static void fresh(u64 *rng) {
 
     // init scratch store structs
     mem_io_init(&m_sc, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
-    cache_init(&c_sc, pages_sc, slots_sc, SCRATCH_CACHE_SLOTS, mem_io_adapter(&m_sc));
+    cache_init(&c_sc, pages_sc, slots_sc, SCRATCH_CACHE_SLOTS, buckets_sc, CACHE_BUCKETS(SCRATCH_CACHE_SLOTS), mem_io_adapter(&m_sc));
     board_scratch_tables(tables_sc);
     memset(&sc, 0, sizeof(sc));
 

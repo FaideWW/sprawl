@@ -15,14 +15,13 @@
 #include "store.h"
 #include "tests.h"
 
-#define HASH_TABLE_SLOTS (RENDER_CACHE_SLOTS * 2)
-
 // io
 static mem_io m;
 
 // cache
 static u8 pages[BOARD_CACHE_SLOTS][PAGE_SIZE_BYTES];
 static sprawl_cache_slot slots[BOARD_CACHE_SLOTS];
+static sprawl_cache_bucket buckets[CACHE_BUCKETS(BOARD_CACHE_SLOTS)];
 static sprawl_cache c;
 
 // store/doc/board
@@ -35,13 +34,14 @@ static sprawl_board b;
 static mem_io m_sc;
 static u8 pages_sc[SCRATCH_CACHE_SLOTS][PAGE_SIZE_BYTES];
 static sprawl_cache_slot slots_sc[SCRATCH_CACHE_SLOTS];
+static sprawl_cache_bucket buckets_sc[CACHE_BUCKETS(SCRATCH_CACHE_SLOTS)];
 static sprawl_table tables_sc[SCRATCH_TABLE_COUNT];
 static sprawl_cache c_sc;
 static sprawl_scratch sc;
 
 // render cache 
 static sprawl_render_cache_slot slots_rc[RENDER_CACHE_SLOTS];
-static sprawl_render_cache_bucket_entry buckets_rc[HASH_TABLE_SLOTS];
+static sprawl_render_cache_bucket_entry buckets_rc[CACHE_BUCKETS(RENDER_CACHE_SLOTS)];
 static sprawl_render_preview_slot preview_slots_rc[RENDER_PREVIEW_SLOTS];
 static sprawl_render_cache rc;
 
@@ -69,7 +69,7 @@ static sprawl_render_cache_config cfg = {
     .slots = slots_rc,
     .slot_count = RENDER_CACHE_SLOTS,
     .buckets = buckets_rc,
-    .bucket_count = HASH_TABLE_SLOTS,
+    .bucket_count = CACHE_BUCKETS(RENDER_CACHE_SLOTS),
     .preview_slots = preview_slots_rc,
     .preview_slot_count = RENDER_PREVIEW_SLOTS,
     .upload_ctx = NULL,
@@ -101,7 +101,7 @@ static void session_init(u64 *rng) {
 
     // wipe scratch memory and store
     mem_io_init(&m_sc, MEM_IO_PAGES_MAX, rng_next(rng), MemIOMode_Shuffled);
-    cache_init(&c_sc, pages_sc, slots_sc, SCRATCH_CACHE_SLOTS, mem_io_adapter(&m_sc));
+    cache_init(&c_sc, pages_sc, slots_sc, SCRATCH_CACHE_SLOTS, buckets_sc, CACHE_BUCKETS(SCRATCH_CACHE_SLOTS), mem_io_adapter(&m_sc));
     board_scratch_tables(tables_sc);
     scratch_init(&sc, &c_sc, tables_sc, SCRATCH_TABLE_COUNT);
 
@@ -121,7 +121,7 @@ static void restart(u64 *rng) {
     m.fail_all_from_call = 0;
 
     // reset page cache and table descriptors
-    cache_init(&c, pages, slots, BOARD_CACHE_SLOTS, mem_io_adapter(&m));
+    cache_init(&c, pages, slots, BOARD_CACHE_SLOTS, buckets, CACHE_BUCKETS(BOARD_CACHE_SLOTS), mem_io_adapter(&m));
     board_tables(tables);
 
     // reset store 
@@ -135,7 +135,7 @@ static void restart(u64 *rng) {
 
 static void fresh(u64 *rng) {
     mem_io_init(&m, MEM_IO_PAGES_MAX, rng_next(rng), MemIOMode_Shuffled);
-    cache_init(&c, pages, slots, BOARD_CACHE_SLOTS, mem_io_adapter(&m));
+    cache_init(&c, pages, slots, BOARD_CACHE_SLOTS, buckets, CACHE_BUCKETS(BOARD_CACHE_SLOTS), mem_io_adapter(&m));
 
     board_tables(tables);
     memset(&s, 0, sizeof(s));

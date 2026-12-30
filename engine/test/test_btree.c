@@ -20,8 +20,9 @@
 #define TEST_CACHE_SLOTS_MAX 64
 _Static_assert(TEST_CACHE_SLOTS_MAX >= STORE_CACHE_SLOTS_MIN, "arrays too small for cache");
 
-static sprawl_cache_slot slots[TEST_CACHE_SLOTS_MAX];
 static u8 pages[TEST_CACHE_SLOTS_MAX][PAGE_SIZE_BYTES];
+static sprawl_cache_slot slots[TEST_CACHE_SLOTS_MAX];
+static sprawl_cache_bucket buckets[CACHE_BUCKETS(TEST_CACHE_SLOTS_MAX)];
 static sprawl_cache c;
 static mem_io m;
 static simple_alloc sa;
@@ -173,7 +174,7 @@ static void test_btree_init(u64 *rng, u32 cache_size, u16 key_size) {
     CHECK(cache_size <= TEST_CACHE_SLOTS_MAX);
     mem_io_init(&m, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
     sprawl_io io = mem_io_adapter(&m);
-    cache_init(&c, pages, slots, cache_size, io);
+    cache_init(&c, pages, slots, cache_size, buckets, CACHE_BUCKETS(cache_size), io);
     c.generation = 2;
 
     simple_alloc_init(&sa);

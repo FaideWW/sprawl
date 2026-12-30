@@ -44,6 +44,7 @@ static ram_io rm_sc;
 static sprawl_point *vram;
 
 static sprawl_cache_slot slots[BOARD_CACHE_SLOTS];
+static sprawl_cache_bucket buckets[CACHE_BUCKETS(BOARD_CACHE_SLOTS)];
 static u8 cache_pages[BOARD_CACHE_SLOTS][PAGE_SIZE_BYTES];
 static sprawl_cache c;
 
@@ -53,13 +54,14 @@ static sprawl_doc d;
 static sprawl_board b;
 
 static sprawl_cache_slot slots_sc[SCRATCH_CACHE_SLOTS];
+static sprawl_cache_bucket buckets_sc[CACHE_BUCKETS(SCRATCH_CACHE_SLOTS)];
 static u8 cache_pages_sc[SCRATCH_CACHE_SLOTS][PAGE_SIZE_BYTES];
 static sprawl_table tables_sc[SCRATCH_TABLE_COUNT];
 static sprawl_cache c_sc;
 static sprawl_scratch sc;
 
 static sprawl_render_cache_slot slots_rc[RENDER_CACHE_SLOTS];
-static sprawl_render_cache_bucket_entry buckets_rc[RENDER_CACHE_SLOTS*2];
+static sprawl_render_cache_bucket_entry buckets_rc[CACHE_BUCKETS(RENDER_CACHE_SLOTS)];
 static sprawl_render_preview_slot preview_slots_rc[RENDER_PREVIEW_SLOTS];
 static sprawl_render_cache rc;
 
@@ -181,8 +183,8 @@ static f64 rng_range(u64 *rng, f64 lo, f64 hi) {
 }
 
 static void open_board(bool create) {
-    cache_init(&c, cache_pages, slots, BOARD_CACHE_SLOTS, ram_io_adapter(&rm));
-    cache_init(&c_sc, cache_pages_sc, slots_sc, SCRATCH_CACHE_SLOTS, ram_io_adapter(&rm_sc));
+    cache_init(&c, cache_pages, slots, BOARD_CACHE_SLOTS, buckets, CACHE_BUCKETS(BOARD_CACHE_SLOTS), ram_io_adapter(&rm));
+    cache_init(&c_sc, cache_pages_sc, slots_sc, SCRATCH_CACHE_SLOTS, buckets_sc, CACHE_BUCKETS(SCRATCH_CACHE_SLOTS), ram_io_adapter(&rm_sc));
     memset(&s, 0, sizeof(sprawl_store));
 
     board_tables(tables);
@@ -294,7 +296,7 @@ static void walk_tree(u64 page_num, const sprawl_table *t, tree_stats *st) {
 }
 
 static f64 leaf_fill_ratio(const sprawl_table *t, tree_stats st) {
-    u32 leaf_cap = ((PAGE_SIZE_BYTES - PAGE_HEADER_SIZE_BYTES) / (t->key_size + t->value_size));
+    u32 leaf_cap = (u32)((PAGE_SIZE_BYTES - PAGE_HEADER_SIZE_BYTES) / (t->key_size + t->value_size));
     return 100.0 * (f64)st.leaf_entries / ((f64)st.leaves * leaf_cap);
 }
 
@@ -411,7 +413,7 @@ static void bench_view(u64 *rng, u32 n_strokes) {
 
     printf("µs/stroke: %4.1f\n", avg_draw_us);
     printf("µs/persist: %4.1f\n", avg_persist_us);
-    printf("s.f.page_count: %llu\n", s.f.page_count);
+    printf("s.f.page_count: %" PRIu64 "\n", s.f.page_count);
     
     tree_stats st[BOARD_TABLE_COUNT] = {0};
     for (u32 i = 0; i < BOARD_TABLE_COUNT; i++) {
@@ -453,9 +455,9 @@ static void bench_view(u64 *rng, u32 n_strokes) {
         u64 hash;
         u32 count = run_query(0, 0, zooms[i], &steps, &incomplete, &hash);
 
-        u64 best_steps;
-        u32 best_count;
-        u32 best_hash;
+        u64 best_steps = 0;
+        u32 best_count = 0;
+        u32 best_hash = 0;
         f64 fastest = DBL_MAX;
         for (u32 j = 0; j < 5; j++) {
             time_start = now_ms();
@@ -469,7 +471,7 @@ static void bench_view(u64 *rng, u32 n_strokes) {
             }
         }
 
-        printf("zoom=%.2f - vis_count=%d, steps=%llu, time_ms=%.2f, hash=%0x\n", zooms[i], best_count, best_steps, fastest, best_hash);
+        printf("zoom=%.2f - vis_count=%d, steps=%" PRIu64 ", time_ms=%.2f, hash=%0x\n", zooms[i], best_count, best_steps, fastest, best_hash);
     }
 
     printf("render_cache_prepare...\n");
@@ -521,7 +523,7 @@ static void bench_view(u64 *rng, u32 n_strokes) {
     f64 prepare_time_cold = now_ms() - time_start;
 
     printf("prepare calls: %d\n", prepare_calls);
-    printf("io reads: %llu\n", rm.reads - pre_prepare_reads);
+    printf("io reads: %" PRIu64 "\n", rm.reads - pre_prepare_reads);
     printf("[cold] time_ms: %.2fms\n", prepare_time_cold);
 
     f64 prepare_time_warm = 0.0;
@@ -568,12 +570,12 @@ static void bench_txn(u64 *rng, u32 n_strokes) {
         }
     }
 
-    printf("s.f.page_count: %llu\n", s.f.page_count);
-    printf("early writes: %llu\n", early_writes);
-    printf("total writes: %llu\n", rm.writes);
-    printf("distinct: %llu\n", distinct_page_writes);
+    printf("s.f.page_count: %" PRIu64 "\n", s.f.page_count);
+    printf("early writes: %" PRIu64 "\n", early_writes);
+    printf("total writes: %" PRIu64 "\n", rm.writes);
+    printf("distinct: %" PRIu64 "\n", distinct_page_writes);
     printf("writes per page: %.1f\n", (f64)rm.writes / (f64)distinct_page_writes);
-    printf("max writes: %llu\n", max_page_writes);
+    printf("max writes: %" PRIu64 "\n", max_page_writes);
     printf("elapsed_ms(draw): %.1f\n", draw_time);
     printf("elapsed_ms(persist): %.1f\n", persist_time);
 }
@@ -624,7 +626,7 @@ static void bench_evict(u64 *rng, u32 n_strokes) {
     u32 total_needed = 0;
     u32 total_uploaded = 0;
     for (u32 k = 0; k < 60; k++) {
-        u64 u0 = upload_calls;
+        u32 u0 = upload_calls;
         camera.center_x = 3000 * sin(k * 0.15);
         camera.center_y = 3000 * cos(k * 0.11);
 

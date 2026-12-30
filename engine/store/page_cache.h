@@ -10,6 +10,9 @@
 
 #define CACHE_TAG_RAW UINT32_MAX
 
+#define CACHE_SLOT_NONE UINT32_MAX
+#define CACHE_BUCKETS(slots) (POW2_16(2u * (u32)(slots) - 1u) + 1u)
+
 typedef enum {
     SlotState_Free = 0,
     SlotState_Clean = 1,
@@ -27,18 +30,30 @@ typedef enum {
 
 typedef struct {
     u64 page_num;
-    u8 state;       // SlotState
-    bool pinned;         // This page is in use; do not evict it
-    bool referenced;     // for clock page replacement
+    u8 state;           // SlotState
+    bool pinned;        // This page is in use; do not evict it
+    bool referenced;    // for clock page replacement
+    u32 pin_next;       // intrusive pinned list
     SprawlResult error;
 } sprawl_cache_slot;
+
+typedef struct {
+    u64 page_num;
+    u32 slot;
+} sprawl_cache_bucket;
 
 typedef struct {
     u8 (*pages)[PAGE_SIZE_BYTES];
     sprawl_cache_slot *slots;
     u32 slot_count;
+    sprawl_cache_bucket *buckets;
+    u32 bucket_count;
     u32 hand; 
+    u32 write_hand;
     u32 reserved;
+    u32 pin_head;
+    u32 state_count[SlotState_Failed + 1];
+    u32 write_errors;
     u64 generation;
     u32 in_flight;
     u8 raw_state; // RawState
@@ -59,7 +74,10 @@ typedef struct {
 */
 
 // Initialize a page cache
-void cache_init(sprawl_cache *c, u8 (*pages)[PAGE_SIZE_BYTES], sprawl_cache_slot *slots, u32 slot_count, sprawl_io io);
+void cache_init(sprawl_cache *c, u8 (*pages)[PAGE_SIZE_BYTES], 
+                sprawl_cache_slot *slots, u32 slot_count, 
+                sprawl_cache_bucket *buckets, u32 bucket_count, 
+                sprawl_io io);
 
 // Reserve (n) cache slots in advance, writing pages early if necessary to 
 // free up slots. returns Pending if the cache is awaiting writes (the caller must 

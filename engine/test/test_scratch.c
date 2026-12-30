@@ -17,6 +17,7 @@
 static sprawl_table tables[TABLE_COUNT];
 
 static sprawl_cache_slot slots[SCRATCH_CACHE_SLOTS];
+static sprawl_cache_bucket buckets[CACHE_BUCKETS(SCRATCH_CACHE_SLOTS)];
 static u8 pages[SCRATCH_CACHE_SLOTS][PAGE_SIZE_BYTES];
 static sprawl_cache c;
 static mem_io m;
@@ -44,7 +45,7 @@ static void fresh(u64 *rng) {
     tables[2].value_size = (u16)(rng_next(rng) % VALUE_SIZE_MAX);
 
     mem_io_init(&m, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
-    cache_init(&c, pages, slots, SCRATCH_CACHE_SLOTS, mem_io_adapter(&m));
+    cache_init(&c, pages, slots, SCRATCH_CACHE_SLOTS, buckets, CACHE_BUCKETS(SCRATCH_CACHE_SLOTS), mem_io_adapter(&m));
     scratch_init(&s, &c, tables, TABLE_COUNT);
 
     memset(model, 0, sizeof(model));

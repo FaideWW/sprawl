@@ -31,12 +31,14 @@ enum {
 
 static u8 cache_pages[BOARD_CACHE_SLOTS][PAGE_SIZE_BYTES];
 static sprawl_cache_slot cache_slots[BOARD_CACHE_SLOTS];
+static sprawl_cache_bucket cache_buckets[CACHE_BUCKETS(BOARD_CACHE_SLOTS)];
 static sprawl_io_completion completions[BOARD_CACHE_SLOTS + 2];
 static sprawl_cache c;
 static opfs_io io_main;
 
 static u8 cache_pages_scratch[SCRATCH_CACHE_SLOTS][PAGE_SIZE_BYTES];
 static sprawl_cache_slot cache_slots_scratch[SCRATCH_CACHE_SLOTS];
+static sprawl_cache_bucket cache_buckets_scratch[CACHE_BUCKETS(SCRATCH_CACHE_SLOTS)];
 static sprawl_io_completion completions_scratch[SCRATCH_CACHE_SLOTS + 2];
 static sprawl_cache c_sc;
 static opfs_io io_scratch;
@@ -116,8 +118,8 @@ void engine_open_begin(bool file_is_new);
 void engine_open_begin(bool file_is_new) {
     opfs_init(&io_main, 0, completions, BOARD_CACHE_SLOTS + 2);
     opfs_init(&io_scratch, 1, completions_scratch, SCRATCH_CACHE_SLOTS + 2);
-    cache_init(&c, cache_pages, cache_slots, BOARD_CACHE_SLOTS, opfs_adapter(&io_main));
-    cache_init(&c_sc, cache_pages_scratch, cache_slots_scratch, SCRATCH_CACHE_SLOTS, opfs_adapter(&io_scratch));
+    cache_init(&c, cache_pages, cache_slots, BOARD_CACHE_SLOTS, cache_buckets, CACHE_BUCKETS(BOARD_CACHE_SLOTS), opfs_adapter(&io_main));
+    cache_init(&c_sc, cache_pages_scratch, cache_slots_scratch, SCRATCH_CACHE_SLOTS, cache_buckets_scratch, CACHE_BUCKETS(SCRATCH_CACHE_SLOTS), opfs_adapter(&io_scratch));
 
     board_tables(tables);
     board_scratch_tables(tables_sc);

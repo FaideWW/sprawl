@@ -19,6 +19,7 @@
 // fixtures
 static u8 pages[DOC_CACHE_SLOTS][PAGE_SIZE_BYTES];
 static sprawl_cache_slot slots[DOC_CACHE_SLOTS];
+static sprawl_cache_bucket buckets[CACHE_BUCKETS(DOC_CACHE_SLOTS)];
 static sprawl_table tables[DOC_TABLE_COUNT];
 static sprawl_cache c;
 static sprawl_store s;
@@ -49,7 +50,7 @@ static void persist_ok(void) {
 
 static void restart(u64 *rng) {
     memset(&s, 0, sizeof(s));
-    cache_init(&c, pages, slots, DOC_CACHE_SLOTS, mem_io_adapter(&m));
+    cache_init(&c, pages, slots, DOC_CACHE_SLOTS, buckets, CACHE_BUCKETS(DOC_CACHE_SLOTS), mem_io_adapter(&m));
     doc_tables(tables, STROKE_SIZE_BYTES, CHUNK_SIZE_BYTES);
     SprawlResult r;
     RUN(&c, r, store_open(&s, &c, tables, DOC_TABLE_COUNT));
@@ -63,7 +64,7 @@ static void restart(u64 *rng) {
 static void fresh(u64 *rng) {
     mem_io_init(&m, MEM_IO_PAGES_MAX, *rng, MemIOMode_Shuffled);
     memset(&s, 0, sizeof(s));
-    cache_init(&c, pages, slots, DOC_CACHE_SLOTS, mem_io_adapter(&m));
+    cache_init(&c, pages, slots, DOC_CACHE_SLOTS, buckets, CACHE_BUCKETS(DOC_CACHE_SLOTS), mem_io_adapter(&m));
     doc_tables(tables, STROKE_SIZE_BYTES, CHUNK_SIZE_BYTES);
 
     u8 doc_id[16];

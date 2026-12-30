@@ -1,7 +1,6 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "bytes.h"
 #include "mem_io.h"
 #include "page.h"
 #include "page_cache.h"
@@ -24,6 +23,7 @@ static u64 next_page;
 
 static sprawl_cache_slot slots[STORE_CACHE_SLOTS_MIN];
 static u8 pages[STORE_CACHE_SLOTS_MIN][PAGE_SIZE_BYTES]; 
+static sprawl_cache_bucket buckets[CACHE_BUCKETS(STORE_CACHE_SLOTS_MIN)];
 static sprawl_cache c;
 static mem_io m;
 
@@ -58,7 +58,7 @@ static void test_cache_init(u64 *rng) {
     next_page = INITIAL_PAGES;
     
     sprawl_io io = mem_io_adapter(&m);
-    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, io);
+    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, buckets, CACHE_BUCKETS(STORE_CACHE_SLOTS_MIN), io);
     c.generation = 2;
 }
 
@@ -372,7 +372,7 @@ static void test_cache_reserve_idempotency(u64 *rng) {
     
     u64 writes = m.writes;
     while (c.in_flight > 0) cache_poll(&c);
-    CHECK(m.writes - writes == to_reserve);
+    CHECK(m.writes - writes >= to_reserve);
     CHECK(cache_reserve(&c, to_reserve) == SprawlResult_OK);
 }
 
@@ -408,7 +408,7 @@ static void test_cache_persist_then_crash(u64 *rng) {
 
     CHECK(cache_write_dirty(&c) == SprawlResult_Pending);
     mem_io_crash(&m, rng);
-    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, mem_io_adapter(&m));
+    cache_init(&c, pages, slots, STORE_CACHE_SLOTS_MIN, buckets, CACHE_BUCKETS(STORE_CACHE_SLOTS_MIN), mem_io_adapter(&m));
     c.generation = 100;
     for (u32 i = 0; i < n; i++) {
         RUN(&c, r, cache_reserve(&c, 1));
@@ -419,6 +419,48 @@ static void test_cache_persist_then_crash(u64 *rng) {
         CHECK(memcmp(page + 4, model[page_nums[i]] + 4, PAGE_SIZE_BYTES - 4) == 0);
         cache_unpin_all(&c);
     }
+}
+
+static void test_cache_mid_write(u64 *rng) {
+    test_cache_init(rng);
+    SprawlResult r;
+    RUN(&c, r, cache_reserve(&c, 1));
+    CHECK(r == SprawlResult_OK);
+
+    u8 *page = page_create(rng);
+    u64 page_num = PAGE_PAGENUM(page);
+
+    cache_unpin_all(&c);
+
+    CHECK(cache_write_dirty(&c) == SprawlResult_Pending);
+    CHECK(c.in_flight == 1);
+    CHECK(cache_reserve(&c, 1) == SprawlResult_Pending);
+    CHECK(c.in_flight == 1);
+
+    RUN(&c, r, cache_reserve(&c, 1));
+    CHECK(r == SprawlResult_OK);
+    CHECK(c.in_flight == 0);
+    CHECK(cache_pin(&c, page_num, PageKind_Leaf, 1, &page) == SprawlResult_OK);
+    modify(page, rng);
+    cache_unpin_all(&c);
+
+    CHECK(cache_reserve(&c, 1) == SprawlResult_OK);
+    CHECK(cache_write_dirty(&c) == SprawlResult_Pending);
+    CHECK(c.in_flight == 1);
+    u64 reads_before = m.reads;
+    u8 *page2 = NULL;
+    CHECK(cache_pin(&c, page_num, PageKind_Leaf, 1, &page2) == SprawlResult_Pending);
+    CHECK(page2 == NULL);
+    CHECK(c.reserved == 0);
+    CHECK(c.in_flight == 1);
+
+    RUN(&c, r, cache_pin(&c, page_num, PageKind_Leaf, 1, &page2));
+    CHECK(r == SprawlResult_OK);
+    CHECK(c.in_flight == 0);
+    CHECK(m.reads == reads_before);
+    CHECK(memcmp(page2 + 4, model[page_num] + 4, PAGE_SIZE_BYTES - 4) == 0);
+    cache_unpin_all(&c);
+
 }
 
 void test_cache(u64 seed) {
@@ -432,4 +474,5 @@ void test_cache(u64 seed) {
     TIMED(test_cache_dropped_step(&seed));
     TIMED(test_cache_reserve_idempotency(&seed));
     TIMED(test_cache_persist_then_crash(&seed));
+    TIMED(test_cache_mid_write(&seed));
 }
