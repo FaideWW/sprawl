@@ -90,7 +90,20 @@ static SprawlResult node_pin(sprawl_cache *c, const sprawl_tree *t, u64 page_num
     SprawlResult r = cache_pin(c, page_num, 
                                         level > 0 ? PageKind_Branch : PageKind_Leaf, 
                                         t->table->id, page);
-    if (r == SprawlResult_OK) r = node_validate(*page, t->table, level, node_cap(t->table, level));
+    if (r == SprawlResult_OK) {
+        if (cache_validated(c, *page)) {
+            if (PAGE_LEVEL(*page) == level && 
+                PAGE_COUNT(*page) >= 1 && 
+                PAGE_COUNT(*page) <= node_cap(t->table, level)) {
+                r = SprawlResult_OK;
+            } else {
+                r = SprawlResult_Corrupt;
+            }
+        } else {
+            r = node_validate(*page, t->table, level, node_cap(t->table, level));
+            if (r == SprawlResult_OK) cache_set_validated(c, *page);
+        }
+    }
     return r;
 }
 

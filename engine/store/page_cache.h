@@ -33,6 +33,7 @@ typedef struct {
     u8 state;           // SlotState
     bool pinned;        // This page is in use; do not evict it
     bool referenced;    // for clock page replacement
+    bool validated;     // do not re-validate this page on pin
     u32 pin_next;       // intrusive pinned list
     SprawlResult error;
 } sprawl_cache_slot;
@@ -129,6 +130,12 @@ SprawlResult cache_raw(sprawl_cache *c, IoOp op, u64 page_num, u8 *buf);
 // must retry later after polling), then the result of the request when it has finished.
 // Must not be called until `write_dirty` returns OK.
 SprawlResult cache_flush(sprawl_cache *c);
+
+// returns true if the page has been validated (if slot->validated == true), false otherwise
+bool cache_validated(sprawl_cache *c, const u8 *page);
+
+// sets `validated = true` on the page's cache slot
+void cache_set_validated(sprawl_cache *c, const u8 *page);
 
 // frees every page. Must not be called if there are IO operations in flight.
 void cache_drop_all(sprawl_cache *c);

@@ -63,7 +63,12 @@ static SprawlResult fl_verify(const u8 *page, u64 page_count) {
 
 static SprawlResult fl_pin(sprawl_cache *c, u64 page_num, u64 page_count, u8 **page) {
     SprawlResult r = cache_pin(c, page_num, PageKind_Freelist, 0, page);
-    if (r == SprawlResult_OK) r = fl_verify(*page, page_count);
+    if (r == SprawlResult_OK) {
+        if (cache_validated(c, *page)) return SprawlResult_OK;
+        r = fl_verify(*page, page_count);
+        if (r == SprawlResult_OK) cache_set_validated(c, *page);
+    }
+
     return r;
 }
 
@@ -322,12 +327,15 @@ SprawlResult freelist_check(sprawl_freelist *f, freelist_check_state *s,
             if (r != SprawlResult_OK) break;
         }
 
-        r = fl_pin(f->c, s->current.page, f->page_count, &page);
+        r = cache_pin(f->c, s->current.page, PageKind_Freelist, 0, &page);
         if (r == SprawlResult_Pending) {
             s->waiting = true;
             return r;
         }
+        if (r != SprawlResult_OK) break;
         s->waiting = false;
+
+        r = fl_verify(page, f->page_count);
         if (r != SprawlResult_OK) break;
         if (s->current.remaining > PAGE_COUNT(page)) { 
             r = SprawlResult_Corrupt;

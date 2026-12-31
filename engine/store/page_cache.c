@@ -133,6 +133,7 @@ static void slot_free(sprawl_cache *c, u32 idx) {
         bucket_delete(c, c->slots[idx].page_num);
         c->slots[idx].error = SprawlResult_OK;
         slot_set_state(c, idx, SlotState_Free);
+        c->slots[idx].validated = false;
     }
 }
 
@@ -192,6 +193,7 @@ void cache_init(sprawl_cache *c, u8 (*pages)[PAGE_SIZE_BYTES],
         c->slots[i].state = SlotState_Free;
         c->slots[i].pinned = false;
         c->slots[i].referenced = false;
+        c->slots[i].validated = false;
         c->slots[i].error = SprawlResult_OK;
         c->slots[i].pin_next = CACHE_SLOT_NONE;
     }
@@ -284,6 +286,7 @@ SprawlResult cache_pin(sprawl_cache *c, u64 page_num, PageKind kind, u8 table, u
         slot_free(c, idx);
         c->slots[idx].error = SprawlResult_OK;
         c->slots[idx].page_num = page_num;
+        c->slots[idx].validated = false;
         slot_set_state(c, idx, SlotState_Reading);
         bucket_set(c, page_num, idx);
         sprawl_io_request r = {
@@ -324,6 +327,7 @@ u8 *cache_pin_new(sprawl_cache *c, u64 page_num) {
     sprawl_cache_slot *slot = &c->slots[idx];
     slot->page_num = page_num;
     slot->referenced = true;
+    slot->validated = true;
 
     u8 *page = c->pages[idx];
     memset(page, 0, PAGE_SIZE_BYTES);
@@ -500,6 +504,20 @@ SprawlResult cache_flush(sprawl_cache *c) {
     return cache_raw(c, IoOp_Flush, 0, NULL);
 }
 
+bool cache_validated(sprawl_cache *c, const u8 *page) {
+    u32 idx = slot_of(c, page);
+    CHECK(c->slots[idx].pinned);
+    CHECK(c->slots[idx].state == SlotState_Clean || c->slots[idx].state == SlotState_Dirty);
+    return c->slots[idx].validated;
+}
+
+void cache_set_validated(sprawl_cache *c, const u8 *page) {
+    u32 idx = slot_of(c, page);
+    CHECK(c->slots[idx].pinned);
+    CHECK(c->slots[idx].state == SlotState_Clean || c->slots[idx].state == SlotState_Dirty);
+    c->slots[idx].validated = true;
+}
+
 void cache_drop_all(sprawl_cache *c) {
     CHECK(c->in_flight == 0);
     for (u32 i = 0; i < c->slot_count; i++) {
@@ -507,6 +525,7 @@ void cache_drop_all(sprawl_cache *c) {
         c->slots[i].pinned = false;
         c->slots[i].pin_next = CACHE_SLOT_NONE;
         c->slots[i].referenced = false;
+        c->slots[i].validated = false;
         c->slots[i].error = SprawlResult_OK;
     }
 
