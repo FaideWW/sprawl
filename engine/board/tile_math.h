@@ -224,6 +224,13 @@ static inline sprawl_tile tile_inc(sprawl_tile t) {
     return t;
 }
 
+static inline sprawl_tile tile_dec(sprawl_tile t) {
+    CHECK(!tile_eq(t, SPRAWL_TILE_MIN));
+    if (t.lo == 0) t.hi--;
+    t.lo--;
+    return t;
+}
+
 static inline f64 f64_from_tile(sprawl_tile t) {
     if (t.hi < 0) {
         u64 mag_lo = ~t.lo + 1;

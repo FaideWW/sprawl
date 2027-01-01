@@ -784,7 +784,7 @@ static void test_board_corrupt_load(u64 *rng) {
         .stroke_id = id,
         .chunk_index = 0,
     };
-    sprawl_bounds rel_bounds = {-1, 1, -1, 1};
+    sprawl_bounds rel_bounds = {0, 1, 0, 1};
     sprawl_view_bounds view = {-1000, 1000, -1000, 1000};
     spatial_insert(key, rel_bounds);
     view_query_corrupt(view);   
@@ -813,14 +813,14 @@ static void test_board_corrupt_load(u64 *rng) {
     view_query_corrupt(view);   
 
     restart(rng);
-    rel_bounds.min_x = -1;
+    rel_bounds.min_x = 0;
     rel_bounds.max_x = 1;
     rel_bounds.min_y = -2;
     spatial_insert(key, rel_bounds);
     view_query_corrupt(view);   
 
     restart(rng);
-    rel_bounds.min_y = -1;
+    rel_bounds.min_y = 0;
     rel_bounds.max_y = 300;
     spatial_insert(key, rel_bounds);
     view_query_corrupt(view);   

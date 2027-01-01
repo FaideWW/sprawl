@@ -341,7 +341,13 @@ static u64 page_split(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t,
     sprawl_page_header left_header;
     page_header_read(left_page, &left_header);
 
-    // u16 left_count = left_header.count / 2;
+    // in the vast majority of cases, insertions are done in order. to take advantage of this, we 
+    // apply a biased page split leaving all existing keys in-place and beginning with an 
+    // empty page, instead of splitting 50-50 and leaving the left page half-full forever.
+    //
+    // in the rare case of an out-of-order insertion (during peer reconciliation or network jitter),
+    // our full-left split will cause a cascading split up the tree, producing much worse performance.
+    // when we encounter a case like this, we apply a 50-50 split instead.
     u16 left_count = (idx == left_header.count && rightmost) 
         ? (u16)(left_header.count - 1) 
         : (left_header.count / 2);

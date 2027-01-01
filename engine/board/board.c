@@ -329,18 +329,15 @@ static u32 chunk_bounds_k(sprawl_bounds chunk_bounds) {
 }
 
 typedef struct {
-    u32 cell_count;
-    sprawl_tile cells[2];
-    f32 rel_min[2];
-    f32 rel_max[2];
+    sprawl_tile cell;
+    f32 rel_min;
+    f32 rel_max;
 } sprawl_spatial_axis;
 
 
 // Computes the spatial axis of a tile-relative span v [min_v, max_v] for level k. 
-// The spatial axis is the G-relative position of v: its origin cell index cells[0] and the 
-// cell-relative position of the span [rel_min[0], rel_max[0]]. If the span overflows into 
-// a second cell, the axis's cell_count will be 2 instead of 1, cells[1] will index the second 
-// cell, and rel_min[1]/rel_max[1] will represent the span's position relative to cells[1].
+// The spatial axis is the G-relative position of v: its origin cell index and the 
+// cell-relative position of the span [rel_min, rel_max]. 
 // The spatial axis is written to axis_out.
 // Returns false if the span is invalid (overflows 2^128), true otherwise.
 static bool spatial_axis(sprawl_tile tile, f32 min_v, f32 max_v, u32 k, sprawl_spatial_axis *axis_out) {
@@ -362,32 +359,18 @@ static bool spatial_axis(sprawl_tile tile, f32 min_v, f32 max_v, u32 k, sprawl_s
     if (!i192_fits_i128(c0_192) || !i192_fits_i128(c1_192)) {
         return false;
     }
+    
+    u32 cell_span = tile_eq(tile_from_i192(c0_192), tile_from_i192(c1_192)) ? 0 : 1;
 
-    axis_out->cells[0].lo = c0_192.w[0];
-    axis_out->cells[0].hi = (i64)c0_192.w[1];
-    axis_out->cells[1].lo = c1_192.w[0];
-    axis_out->cells[1].hi = (i64)c1_192.w[1];
-    u32 cell_span = (axis_out->cells[0].lo == axis_out->cells[1].lo && axis_out->cells[0].hi == axis_out->cells[1].hi) ? 0 : 1;
+    axis_out->cell.lo = c0_192.w[0];
+    axis_out->cell.hi = (i64)c0_192.w[1];
 
     // cell-local bounds for c0:
     f64 pos0 = i192_rem_div_2k(s0, k, frac0);
     f64 pos1 = i192_rem_div_2k(s1, k, frac1);
 
-    axis_out->rel_min[0] = (f32)pos0;
-    axis_out->rel_max[0] = (f32)(pos1 + (f64)cell_span);
-
-    // local bounds for c1, if applicable (c0 - 1.0)
-    if (cell_span == 1) {
-        axis_out->rel_min[1] = (f32)(pos0 - 1.0);
-        if (axis_out->rel_min[1] >= 0.0f) {
-            // nudge to < 0 if our rounding hit 0 or +epsilon
-            axis_out->rel_min[1] = -FLT_MIN; 
-        }
-        axis_out->rel_max[1] = (f32)pos1;
-    }
-
-    axis_out->cell_count = 1+ cell_span;
-
+    axis_out->rel_min = (f32)pos0;
+    axis_out->rel_max = (f32)(pos1 + (f64)cell_span);
     return true;
 }
 
@@ -434,33 +417,23 @@ SprawlResult board_stroke_chunk(sprawl_board *b, sprawl_id id, const sprawl_stro
     if (!spatial_axis(rec->anchor.tile_x, chunk_bounds.min_x, chunk_bounds.max_x, k, &spatial_x)) return SprawlResult_Invalid;
     if (!spatial_axis(rec->anchor.tile_y, chunk_bounds.min_y, chunk_bounds.max_y, k, &spatial_y)) return SprawlResult_Invalid;
 
-    u8 spatial_keys[4*SPATIAL_KEY_SIZE_BYTES] = {0};
-    u8 spatial_values[4*SPATIAL_VALUE_SIZE_BYTES] = {0};
-    u32 entry_count = 0;
+    u8 spatial_key[SPATIAL_KEY_SIZE_BYTES] = {0};
+    u8 spatial_value[SPATIAL_VALUE_SIZE_BYTES] = {0};
 
-    for (u32 iy = 0; iy < spatial_y.cell_count; iy++) {
-        for (u32 ix = 0; ix < spatial_x.cell_count; ix++) {
-            u8 *key = spatial_keys + (entry_count * SPATIAL_KEY_SIZE_BYTES);
-            u8 *value = spatial_values + (entry_count * SPATIAL_VALUE_SIZE_BYTES);
+    sprawl_spatial_key sk = {
+        level, 
+        spatial_y.cell, 
+        spatial_x.cell, 
+        id, 
+        chunk_index,
+    };
+    board_spatial_key_put(spatial_key, sk);
 
-            sprawl_spatial_key sk = {
-                level, 
-                spatial_y.cells[iy], 
-                spatial_x.cells[ix], 
-                id, 
-                chunk_index,
-            };
-            board_spatial_key_put(key, sk);
-
-            sprawl_bounds sb = {
-                spatial_x.rel_min[ix], spatial_x.rel_max[ix],
-                spatial_y.rel_min[iy], spatial_y.rel_max[iy],
-            };
-            board_spatial_value_put(value, sb);
-
-            entry_count++;
-        }
-    }
+    sprawl_bounds sb = {
+        spatial_x.rel_min, spatial_x.rel_max,
+        spatial_y.rel_min, spatial_y.rel_max,
+    };
+    board_spatial_value_put(spatial_value, sb);
 
     u8 data[CHUNK_SIZE_BYTES] = {0};
     for (u32 i = 0; i < stored_count; i++) {
@@ -476,21 +449,15 @@ SprawlResult board_stroke_chunk(sprawl_board *b, sprawl_id id, const sprawl_stro
     SprawlResult r = doc_op_begin(b->d, BoardStep_StrokeChunk, total_reserve);
     if (r == SprawlResult_OK) {
         r = result_fold(r, freelist_prepare(&b->d->s->f, total_reserve));
-        r = result_fold(r, btree_insert_batch_prepare(b->d->s->c, spatial, spatial_keys, entry_count));
+        r = result_fold(r, btree_insert_prepare(b->d->s->c, spatial, spatial_key));
         r = result_fold(r, doc_points_put_prepare(b->d, id, chunk_index));
     }
     if (r != SprawlResult_OK) return doc_op_end(b->d, r);
 
     // apply
     sprawl_alloc alloc = store_alloc(b->d->s);
-    for (u32 i = 0; i < entry_count; i++) {
-        btree_insert_apply(b->d->s->c, &alloc, spatial, 
-                           spatial_keys + (i * SPATIAL_KEY_SIZE_BYTES), 
-                           spatial_values + (i * SPATIAL_VALUE_SIZE_BYTES));
-    }
-
+    btree_insert_apply(b->d->s->c, &alloc, spatial, spatial_key, spatial_value);
     doc_points_put_apply(b->d, id, chunk_index, data);
-
     return doc_op_end(b->d, r);
 }
 
@@ -720,39 +687,51 @@ static bool view_reproject(sprawl_view_query *q) {
     } 
 
     if (s_min_x < -0x1p127) {
-        q->qx0 = SPRAWL_TILE_MIN;
-        q->q_frac_min_x = 0.0f;
+        q->cell_min_x = SPRAWL_TILE_MIN;
+        q->frac_min_x = 0.0f;
     } else {
         f64 frac_min_x_f64;
-        q->qx0 = tile_from_f64(s_min_x, &frac_min_x_f64);
-        q->q_frac_min_x = (f32)frac_min_x_f64 - FLT_EPSILON;
+        q->cell_min_x = tile_from_f64(s_min_x, &frac_min_x_f64);
+        q->frac_min_x = (f32)frac_min_x_f64 - FLT_EPSILON;
     }
 
     if (s_max_x >= 0x1p127) {
-        q->qx1 = SPRAWL_TILE_MAX;
-        q->q_frac_max_x = 1.0f + FLT_EPSILON;
+        q->cell_max_x = SPRAWL_TILE_MAX;
+        q->frac_max_x = 1.0f + FLT_EPSILON;
     } else {
         f64 frac_max_x_f64;
-        q->qx1 = tile_from_f64(s_max_x, &frac_max_x_f64);
-        q->q_frac_max_x = (f32)frac_max_x_f64 + FLT_EPSILON;
+        q->cell_max_x = tile_from_f64(s_max_x, &frac_max_x_f64);
+        q->frac_max_x = (f32)frac_max_x_f64 + FLT_EPSILON;
     }
 
     if (s_min_y < -0x1p127) {
-        q->qy0 = SPRAWL_TILE_MIN;
-        q->q_frac_min_y = 0.0f;
+        q->cell_min_y = SPRAWL_TILE_MIN;
+        q->frac_min_y = 0.0f;
     } else {
         f64 frac_min_y_f64;
-        q->qy0 = tile_from_f64(s_min_y, &frac_min_y_f64);
-        q->q_frac_min_y = (f32)frac_min_y_f64 - FLT_EPSILON;
+        q->cell_min_y = tile_from_f64(s_min_y, &frac_min_y_f64);
+        q->frac_min_y = (f32)frac_min_y_f64 - FLT_EPSILON;
     }
 
     if (s_max_y >= 0x1p127) {
-        q->qy1 = SPRAWL_TILE_MAX;
-        q->q_frac_max_y = 1.0f + FLT_EPSILON;
+        q->cell_max_y = SPRAWL_TILE_MAX;
+        q->frac_max_y = 1.0f + FLT_EPSILON;
     } else {
         f64 frac_max_y_f64;
-        q->qy1 = tile_from_f64(s_max_y, &frac_max_y_f64);
-        q->q_frac_max_y = (f32)frac_max_y_f64 + FLT_EPSILON;
+        q->cell_max_y = tile_from_f64(s_max_y, &frac_max_y_f64);
+        q->frac_max_y = (f32)frac_max_y_f64 + FLT_EPSILON;
+    }
+
+    if (tile_eq(q->cell_min_x, SPRAWL_TILE_MIN)) {
+        q->scan_min_x = SPRAWL_TILE_MIN;
+    } else {
+        q->scan_min_x = tile_dec(q->cell_min_x);
+    }
+
+    if (tile_eq(q->cell_min_y, SPRAWL_TILE_MIN)) {
+        q->scan_min_y = SPRAWL_TILE_MIN;
+    } else {
+        q->scan_min_y = tile_dec(q->cell_min_y);
     }
     
     return true;
@@ -803,10 +782,10 @@ static bool view_entry_decode(const u8 *raw_key, const u8 *raw_value, sprawl_spa
     if (key_out->level < -193 || key_out->level > 64) return false;
     if (key_out->stroke_id.hlc == 0 || key_out->stroke_id.writer == 0) return false;
     if (!bounds_validate(*bounds_out) || 
-            (bounds_out->min_x < -1.5f || bounds_out->min_x > 2.5f) ||
-            (bounds_out->max_x < -1.5f || bounds_out->max_x > 2.5f) ||
-            (bounds_out->min_y < -1.5f || bounds_out->min_y > 2.5f) ||
-            (bounds_out->max_y < -1.5f || bounds_out->max_y > 2.5f)) return false;
+            (bounds_out->min_x < 0.0f || bounds_out->min_x > 1.0f) ||
+            (bounds_out->max_x < 0.0f || bounds_out->max_x > 2.0f) ||
+            (bounds_out->min_y < 0.0f || bounds_out->min_y > 1.0f) ||
+            (bounds_out->max_y < 0.0f || bounds_out->max_y > 2.0f)) return false;
 
     return true;
 }
@@ -845,48 +824,46 @@ static u8 view_classify_entry(sprawl_view_query *q, const sprawl_spatial_key key
         q->has_level = true;
     }
 
-    int cx0 = tile_compare(key.cell_x, q->qx0);
-    int cy0 = tile_compare(key.cell_y, q->qy0);
-    int cx1 = tile_compare(key.cell_x, q->qx1);
-    int cy1 = tile_compare(key.cell_y, q->qy1);
+    int cmp_scan_x = tile_compare(key.cell_x, q->scan_min_x);
+    int cmp_scan_y = tile_compare(key.cell_y, q->scan_min_y);
 
-    if (cy0 < 0) {
+    int cmp_min_x = tile_compare(key.cell_x, q->cell_min_x);
+    int cmp_min_y = tile_compare(key.cell_y, q->cell_min_y);
+    int cmp_max_x = tile_compare(key.cell_x, q->cell_max_x);
+    int cmp_max_y = tile_compare(key.cell_y, q->cell_max_y);
+
+    if (cmp_scan_y < 0) {
         // we are above the view; seek to the top edge
-        return classify_jump(q, q->level, q->qy0, q->qx0);
-    } else if (cy1 > 0) {
+        return classify_jump(q, q->level, q->scan_min_y, q->scan_min_x);
+    } else if (cmp_max_y > 0) {
         // we are below the view; seek to the next level
         return classify_next_level(q);
-    } else if (cx0 < 0) {
+    } else if (cmp_scan_x < 0) {
         // we are to the left of the view; seek to the left edge
-        return classify_jump(q, q->level, key.cell_y, q->qx0);
-    } else if (cx1 > 0) {
+        return classify_jump(q, q->level, key.cell_y, q->scan_min_x);
+    } else if (cmp_max_x > 0) {
         // we are to the right of the view; either seek to the next 
         // level (if we're at the bottom edge), or seek to the left 
         // edge of the next row
 
-        if (cy1 == 0) {
+        if (cmp_max_y == 0) {
             return classify_next_level(q);
         } else {
-            return classify_jump(q, q->level, tile_inc(key.cell_y), q->qx0);
+            return classify_jump(q, q->level, tile_inc(key.cell_y), q->scan_min_x);
         }
     }
 
-    // otherwise, we are inside the view. test dedup and AABB
+    // otherwise, we are inside the view. check AABB intersection
     board_spatial_key_put(q->seek_key, key);
     q->key_exhausted = !key_increment(q->seek_key, SPATIAL_KEY_SIZE_BYTES);
 
-    // skip if this is not the top-left cell and the view extends backwards
-    // (we've already scanned the primary cell and this is a duplicate)
-    if ((bounds.min_x < 0.0f && cx0 > 0) ||
-            (bounds.min_y < 0.0f && cy0 > 0)) {
-        return q->key_exhausted ? ClassifyEntry_Done : ClassifyEntry_Skip;
-    } 
-
     // AABB test (do the bounding boxes intersect)
-    if ((cy0 == 0 && bounds.max_y < q->q_frac_min_y) ||
-            (cy1 == 0 && bounds.min_y > q->q_frac_max_y) ||
-            (cx0 == 0 && bounds.max_x < q->q_frac_min_x) ||
-            (cx1 == 0 && bounds.min_x > q->q_frac_max_x)) {
+    if ((cmp_min_y == 0 && bounds.max_y < q->frac_min_y) ||
+            (cmp_max_y == 0 && bounds.min_y > q->frac_max_y) ||
+            (cmp_min_x == 0 && bounds.max_x < q->frac_min_x) ||
+            (cmp_max_x == 0 && bounds.min_x > q->frac_max_x) ||
+            (cmp_min_y < 0 && bounds.max_y - 1.0f < q->frac_min_y) ||
+            (cmp_min_x < 0 && bounds.max_x - 1.0f < q->frac_min_x)) {
         return q->key_exhausted ? ClassifyEntry_Done : ClassifyEntry_Skip;
     }
 

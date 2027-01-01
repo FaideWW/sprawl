@@ -63,9 +63,9 @@ _Static_assert(BOARD_TABLE_COUNT <= STORE_TABLES_MAX, "store table count must ho
 
 #define SPATIAL_KEY_SIZE_BYTES 54 
 #define SPATIAL_VALUE_SIZE_BYTES 16
-#define RESERVE_STROKE_CHUNK (5 * RESERVE_PUT)
+#define RESERVE_STROKE_CHUNK (2 * RESERVE_PUT)
 #define BOARD_OP_SLOTS_MAX (RESERVE_STROKE_CHUNK + FL_RESERVE(RESERVE_STROKE_CHUNK))
-_Static_assert(BOARD_OP_SLOTS_MAX <= BOARD_CACHE_SLOTS, "cache must hold a worst-case spatial index insert (4 BoardTable_Spatial + 1 DocTable_Points)");
+_Static_assert(BOARD_OP_SLOTS_MAX <= BOARD_CACHE_SLOTS, "cache must hold a spatial index insert (1 BoardTable_Spatial + 1 DocTable_Points)");
 
 #define SPK_OFFSET_CELLY 2
 #define SPK_OFFSET_CELLX 18
@@ -135,14 +135,20 @@ typedef struct {
 
     bool has_level; 
     i16 level;
-    sprawl_tile qx0;
-    sprawl_tile qx1;
-    sprawl_tile qy0;
-    sprawl_tile qy1;
-    f32 q_frac_min_x;
-    f32 q_frac_max_x;
-    f32 q_frac_min_y;
-    f32 q_frac_max_y;
+
+    // actual view bounds
+    sprawl_tile cell_min_x;
+    sprawl_tile cell_max_x;
+    sprawl_tile cell_min_y;
+    sprawl_tile cell_max_y;
+    f32 frac_min_x;
+    f32 frac_max_x;
+    f32 frac_min_y;
+    f32 frac_max_y;
+
+    // widened scan minimums (to capture chunks overflowing from neighboring cells)
+    sprawl_tile scan_min_x;
+    sprawl_tile scan_min_y;
 
     sprawl_id cand_id;
     u32 cand_chunk;
