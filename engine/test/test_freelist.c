@@ -103,10 +103,11 @@ static void step(u64 *rng, u32 allocs, u32 frees) {
                 // free
                 u8 *page = to_free[step_frees++];
                 u64 page_num = PAGE_PAGENUM(page);
-                cache_drop(&c, page);
+                bool durable = PAGE_GENERATION(page) < c.generation;
                 a.free_page(a.ctx, page_num);
+                cache_drop(&c, page);
+                if (durable) freed_in_advancement[page_num] = true;
                 allocated[page_num] = false;
-                freed_in_advancement[page_num] = true;
             } break;
         }
     }

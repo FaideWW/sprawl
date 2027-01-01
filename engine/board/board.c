@@ -9,10 +9,18 @@
 #include "store.h"
 #include "tile_math.h"
 #include <float.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
 #define U64_SIGNBIAS 0x8000000000000000ULL
+
+enum {
+    ClassifyEntry_Done = 0,
+    ClassifyEntry_Jump,
+    ClassifyEntry_Skip,
+    ClassifyEntry_Candidate,
+};
 
 typedef struct {
     f32 x;
@@ -697,9 +705,8 @@ static bool key_increment(u8 *key, u32 size) {
     return !carry;
 }
 
-static bool view_reproject(sprawl_view_query *q, sprawl_spatial_key found, sprawl_spatial_key *key_out, bool *seek_forward_out) {
+static bool view_reproject(sprawl_view_query *q) {
     f64 scale = f64_exp2((i32)q->level);
-
 
     f64 s_min_x = q->view.min_x * scale;
     f64 s_max_x = q->view.max_x * scale;
@@ -709,15 +716,6 @@ static bool view_reproject(sprawl_view_query *q, sprawl_spatial_key found, spraw
     // if the scaled view lands outside of the new grid, skip to the next level
     if ((s_max_x < -0x1p127 || s_min_x >= 0x1p127) ||
         (s_max_y < -0x1p127 || s_min_y >= 0x1p127)) {
-        if (found.level == 64) {
-            return true;
-        } 
-
-        q->has_level = false;
-        key_out->level = q->level + 1;
-        key_out->cell_y = SPRAWL_TILE_MIN;
-        key_out->cell_x = SPRAWL_TILE_MIN;
-        *seek_forward_out = true;
         return false;
     } 
 
@@ -757,8 +755,142 @@ static bool view_reproject(sprawl_view_query *q, sprawl_spatial_key found, spraw
         q->q_frac_max_y = (f32)frac_max_y_f64 + FLT_EPSILON;
     }
     
+    return true;
+}
 
-    return false;
+typedef struct {
+    u8 keys[64 * SPATIAL_KEY_SIZE_BYTES];
+    u8 values[64 * SPATIAL_VALUE_SIZE_BYTES];
+    u32 count;
+    u32 next;
+} view_batch;
+
+static SprawlResult view_batch_next(sprawl_board *b, const sprawl_view_query *q, const sprawl_tree *spatial, view_batch *batch, const u8 **next_key_out, const u8 **next_value_out, bool *found_out) {
+    while (batch->next < batch->count && 
+            memcmp(batch->keys + (batch->next * SPATIAL_KEY_SIZE_BYTES), q->seek_key, SPATIAL_KEY_SIZE_BYTES) < 0) {
+        batch->next++;
+    }
+
+    if (batch->next == batch->count) {
+        batch->next = 0;
+        batch->count = 0;
+
+        SprawlResult r = doc_op_read_begin(b->d, BoardStep_ViewSeek, RESERVE_SEEK);
+        if (r != SprawlResult_OK) return r;
+
+        // btree_seek
+        r = btree_scan_leaf(b->d->s->c, spatial, q->seek_key, 64, batch->keys, batch->values, &batch->count); 
+        r = doc_op_end(b->d, r);
+        if (r != SprawlResult_OK) return r;
+
+    }
+
+
+    *found_out = (batch->count > 0);
+
+    if (*found_out) {
+        *next_key_out = batch->keys + (batch->next * SPATIAL_KEY_SIZE_BYTES);
+        *next_value_out = batch->values + (batch->next * SPATIAL_VALUE_SIZE_BYTES);
+        batch->next++;
+    }
+
+    return SprawlResult_OK;
+}
+
+static bool view_entry_decode(const u8 *raw_key, const u8 *raw_value, sprawl_spatial_key *key_out, sprawl_bounds *bounds_out) {
+    *key_out = board_spatial_key_get(raw_key);
+    *bounds_out = board_spatial_value_get(raw_value);
+    if (key_out->level < -193 || key_out->level > 64) return false;
+    if (key_out->stroke_id.hlc == 0 || key_out->stroke_id.writer == 0) return false;
+    if (!bounds_validate(*bounds_out) || 
+            (bounds_out->min_x < -1.5f || bounds_out->min_x > 2.5f) ||
+            (bounds_out->max_x < -1.5f || bounds_out->max_x > 2.5f) ||
+            (bounds_out->min_y < -1.5f || bounds_out->min_y > 2.5f) ||
+            (bounds_out->max_y < -1.5f || bounds_out->max_y > 2.5f)) return false;
+
+    return true;
+}
+
+static u8 classify_jump(sprawl_view_query *q, i16 level, sprawl_tile cell_y, sprawl_tile cell_x) {
+    sprawl_spatial_key next_key = {
+        .level = level,
+        .cell_y = cell_y,
+        .cell_x = cell_x,
+        .stroke_id = {0},
+        .chunk_index = 0,
+    };
+    board_spatial_key_put(q->seek_key, next_key);
+    return ClassifyEntry_Jump;
+}
+
+static u8 classify_next_level(sprawl_view_query *q) {
+    if (q->level == 64) {
+        q->key_exhausted = true;
+        return ClassifyEntry_Done;
+    }
+    return classify_jump(q, q->level + 1, SPRAWL_TILE_MIN, SPRAWL_TILE_MIN);
+}
+
+static u8 view_classify_entry(sprawl_view_query *q, const sprawl_spatial_key key, const sprawl_bounds bounds) {
+    if (!q->has_level || key.level != q->level) {
+        // nothing to be found at the current level; seek to the first level with entries
+
+        q->level = key.level;
+
+        // re-project the view to the new level 
+        if (!view_reproject(q)) {
+            q->has_level = false;
+            return classify_next_level(q);
+        }
+        q->has_level = true;
+    }
+
+    int cx0 = tile_compare(key.cell_x, q->qx0);
+    int cy0 = tile_compare(key.cell_y, q->qy0);
+    int cx1 = tile_compare(key.cell_x, q->qx1);
+    int cy1 = tile_compare(key.cell_y, q->qy1);
+
+    if (cy0 < 0) {
+        // we are above the view; seek to the top edge
+        return classify_jump(q, q->level, q->qy0, q->qx0);
+    } else if (cy1 > 0) {
+        // we are below the view; seek to the next level
+        return classify_next_level(q);
+    } else if (cx0 < 0) {
+        // we are to the left of the view; seek to the left edge
+        return classify_jump(q, q->level, key.cell_y, q->qx0);
+    } else if (cx1 > 0) {
+        // we are to the right of the view; either seek to the next 
+        // level (if we're at the bottom edge), or seek to the left 
+        // edge of the next row
+
+        if (cy1 == 0) {
+            return classify_next_level(q);
+        } else {
+            return classify_jump(q, q->level, tile_inc(key.cell_y), q->qx0);
+        }
+    }
+
+    // otherwise, we are inside the view. test dedup and AABB
+    board_spatial_key_put(q->seek_key, key);
+    q->key_exhausted = !key_increment(q->seek_key, SPATIAL_KEY_SIZE_BYTES);
+
+    // skip if this is not the top-left cell and the view extends backwards
+    // (we've already scanned the primary cell and this is a duplicate)
+    if ((bounds.min_x < 0.0f && cx0 > 0) ||
+            (bounds.min_y < 0.0f && cy0 > 0)) {
+        return q->key_exhausted ? ClassifyEntry_Done : ClassifyEntry_Skip;
+    } 
+
+    // AABB test (do the bounding boxes intersect)
+    if ((cy0 == 0 && bounds.max_y < q->q_frac_min_y) ||
+            (cy1 == 0 && bounds.min_y > q->q_frac_max_y) ||
+            (cx0 == 0 && bounds.max_x < q->q_frac_min_x) ||
+            (cx1 == 0 && bounds.min_x > q->q_frac_max_x)) {
+        return q->key_exhausted ? ClassifyEntry_Done : ClassifyEntry_Skip;
+    }
+
+    return ClassifyEntry_Candidate;
 }
 
 SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 max_seeks) {
@@ -766,7 +898,8 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
     CHECK(q->state == SprawlViewQueryState_Seek || q->state == SprawlViewQueryState_CheckVisible);
     sprawl_tree *spatial = &b->d->s->trees[BoardTable_Spatial];
     bool done = false;
-    bool found_out;
+
+    view_batch batch = {0};
     u32 seeks = 0;
     while (seeks < max_seeks) {
         if (q->state == SprawlViewQueryState_Seek) {
@@ -774,142 +907,35 @@ SprawlResult board_view_query_step(sprawl_board *b, sprawl_view_query *q, u32 ma
                 done = true;
                 break;
             }
-            SprawlResult r = doc_op_read_begin(b->d, BoardStep_ViewSeek, RESERVE_SEEK);
-            if (r != SprawlResult_OK) return r;
 
-            // btree_seek
-            u8 found_key[SPATIAL_KEY_SIZE_BYTES];
-            u8 found_value[SPATIAL_VALUE_SIZE_BYTES];
-            r = btree_seek(b->d->s->c, spatial, q->seek_key, found_key, found_value, &found_out); 
-            r = doc_op_end(b->d, r);
+            const u8 *raw_key = 0;
+            const u8 *raw_value = 0;
+            bool found;
+            SprawlResult r = view_batch_next(b, q, spatial, &batch, &raw_key, &raw_value, &found);
             if (r != SprawlResult_OK) return r;
             seeks++;
 
-
             // if we found nothing else, we're done
-            if (!found_out) {
+            if (!found) {
                 done = true;
                 q->key_exhausted = true;
                 break;
             }
 
             // decode key and value
-            sprawl_spatial_key found = board_spatial_key_get(found_key);
-            sprawl_bounds found_bounds = board_spatial_value_get(found_value);
-            if (found.level < -193 || found.level > 64) return SprawlResult_Corrupt;
-            if (found.stroke_id.hlc == 0 || found.stroke_id.writer == 0) return SprawlResult_Corrupt;
-            if (!bounds_validate(found_bounds) || 
-                (found_bounds.min_x < -1.5f || found_bounds.min_x > 2.5f) ||
-                (found_bounds.max_x < -1.5f || found_bounds.max_x > 2.5f) ||
-                (found_bounds.min_y < -1.5f || found_bounds.min_y > 2.5f) ||
-                (found_bounds.max_y < -1.5f || found_bounds.max_y > 2.5f)) return SprawlResult_Corrupt;
-            if (memcmp(found_key, q->seek_key, SPATIAL_KEY_SIZE_BYTES) < 0) return SprawlResult_Corrupt;
+            sprawl_spatial_key found_key;
+            sprawl_bounds found_bounds;
+            if (!view_entry_decode(raw_key, raw_value, &found_key, &found_bounds)) return SprawlResult_Corrupt;
 
-            sprawl_spatial_key next_key = {0};
-            bool seek_forward = false;
-            if (!q->has_level || found.level != q->level) {
-                // nothing to be found at the current level; seek to the first level with entries
-                
-                q->has_level = true;
-                q->level = found.level;
-                
-                // re-project the view to the new level 
-                if (view_reproject(q, found, &next_key, &seek_forward)) {
-                    done = true;
-                    q->key_exhausted = true;
-                    break;
-                }
+            u8 classification = view_classify_entry(q, found_key, found_bounds);
+            if (classification == ClassifyEntry_Done) { 
+                done = true; 
+                break; 
             }
+            if (classification == ClassifyEntry_Jump || classification == ClassifyEntry_Skip) continue;
 
-            if (!seek_forward) {
-                if (tile_compare(found.cell_y, q->qy0) < 0) {
-                    // we are above the view; seek to the top edge
-
-                    next_key.level = q->level;
-                    next_key.cell_y = q->qy0;
-                    next_key.cell_x = q->qx0;
-                    seek_forward = true;
-                } else if (tile_compare(found.cell_y, q->qy1) > 0) {
-                    // we are below the view; seek to the next level (or return)
-
-                    if (q->level == 64) {
-                        done = true;
-                        q->key_exhausted = true;
-                        break;
-                    }
-                    next_key.level = q->level + 1;
-                    next_key.cell_y = SPRAWL_TILE_MIN;
-                    next_key.cell_x = SPRAWL_TILE_MIN;
-                    seek_forward = true;
-                } else if (tile_compare(found.cell_x, q->qx0) < 0) {
-                    // we are to the left of the view; seek to the left edge
-
-                    next_key.level = q->level;
-                    next_key.cell_y = found.cell_y;
-                    next_key.cell_x = q->qx0;
-                    seek_forward = true;
-                } else if (tile_compare(found.cell_x, q->qx1) > 0) {
-                    // we are to the right of the view; either seek to the next 
-                    // level (if we're at the bottom edge), or seek to the left 
-                    // edge of the next row
-
-                    if (tile_eq(found.cell_y, q->qy1)) {
-                        if (q->level == 64) {
-                            done = true;
-                            q->key_exhausted = true;
-                            break;
-                        }
-                        next_key.level = q->level + 1;
-                    next_key.cell_y = SPRAWL_TILE_MIN;
-                    next_key.cell_x = SPRAWL_TILE_MIN;
-                        seek_forward = true;
-                    } else {
-                        next_key.level = q->level;
-
-                        next_key.cell_y = tile_inc(found.cell_y);
-                        next_key.cell_x = q->qx0;
-                        seek_forward = true;
-                    }
-                }
-            }
-
-            if (seek_forward) {
-                board_spatial_key_put(q->seek_key, next_key);
-                continue;
-            }
-
-            // otherwise, we are inside the view. test dedup and AABB
-            board_spatial_key_put(q->seek_key, found);
-            q->key_exhausted = !key_increment(q->seek_key, SPATIAL_KEY_SIZE_BYTES);
-
-            bool skip = false;
-            // skip if this is not the top-left cell and the view extends backwards
-            // (we've already scanned the primary cell and this is a duplicate)
-            if ((found_bounds.min_x < 0.0f && tile_compare(found.cell_x, q->qx0) > 0) ||
-                (found_bounds.min_y < 0.0f && tile_compare(found.cell_y, q->qy0) > 0)) {
-                skip = true;
-            } 
-
-            if (!skip) {
-                // AABB test (do the bounding boxes intersect)
-                if ((tile_compare(found.cell_y, q->qy0) == 0 && found_bounds.max_y < q->q_frac_min_y) ||
-                    (tile_compare(found.cell_y, q->qy1) == 0 && found_bounds.min_y > q->q_frac_max_y) ||
-                    (tile_compare(found.cell_x, q->qx0) == 0 && found_bounds.max_x < q->q_frac_min_x) ||
-                    (tile_compare(found.cell_x, q->qx1) == 0 && found_bounds.min_x > q->q_frac_max_x)) {
-                    skip = true;
-                }
-            }
-
-            if (skip) {
-                if (q->key_exhausted) {
-                    done = true;
-                    break;
-                }
-                continue;
-            }
-
-            q->cand_id = found.stroke_id;
-            q->cand_chunk = found.chunk_index;
+            q->cand_id = found_key.stroke_id;
+            q->cand_chunk = found_key.chunk_index;
             q->state = SprawlViewQueryState_CheckVisible;
         } 
         if (q->state == SprawlViewQueryState_CheckVisible) {

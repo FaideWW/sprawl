@@ -128,20 +128,25 @@ static SprawlResult walk_and_pin(sprawl_cache *c, const sprawl_tree *t, const u8
 }
 
 static u8 *walk_pinned(sprawl_cache *c, const sprawl_tree *t, const u8 *key,
-                            u8 *path[TREE_HEIGHT_MAX], u32 child_idx[TREE_HEIGHT_MAX]) {
+                       u8 *path[TREE_HEIGHT_MAX], u32 child_idx[TREE_HEIGHT_MAX],
+                       bool *rightmost) {
     CHECK(t->height > 0);
     u64 page_num = t->root;
     u8 *page = NULL;
+    bool on_right = true;
     for (u8 i = 0; i < t->height - 1; i++) {
         u8 level = (u8)(t->height - 1 - i);
         page = cache_pinned(c, page_num);
         path[level] = page;
+        if (rightmost) rightmost[level] = on_right;
 
         child_idx[level] = branch_find(page, t->table, key);
+        on_right = on_right && (child_idx[level] + 1 == PAGE_COUNT(page));
         page_num = get_u64le(node_value(page, t->table, level, child_idx[level]));
     }
     page = cache_pinned(c, page_num);
     path[0] = page;
+    if (rightmost) rightmost[0] = on_right;
     return page;
 }
 
@@ -166,11 +171,15 @@ SprawlResult btree_get(sprawl_cache *c, const sprawl_tree *t, const u8 *key,
     return SprawlResult_OK;
 }
 
-SprawlResult btree_seek(sprawl_cache *c, const sprawl_tree *t, const u8 *key,
-                        u8 *key_out, u8 *value_out, bool *found) {
+SprawlResult btree_scan_leaf(sprawl_cache *c, const sprawl_tree *t, const u8 *key, u32 max, 
+                             u8 *keys_out, u8 *values_out, u32 *count_out) {
+    CHECK(max > 0);
+    CHECK(count_out != NULL);
+    CHECK(keys_out != NULL);
     tree_check(t);
+    if (t->table->value_size > 0) CHECK(values_out != NULL);
+    *count_out = 0;
     if (t->height == 0) {
-        *found = false;
         return SprawlResult_OK;
     }
 
@@ -180,42 +189,49 @@ SprawlResult btree_seek(sprawl_cache *c, const sprawl_tree *t, const u8 *key,
     if (walkdown_result != SprawlResult_OK) return walkdown_result;
 
     u8 *leaf = path[0];
-    u16 count = PAGE_COUNT(leaf);
-    u32 leaf_idx;
-    leaf_find(leaf, t->table, key, &leaf_idx);
+    u32 first;
+    leaf_find(leaf, t->table, key, &first);
 
-    if (leaf_idx < count) {
-        *found = true;
-        memcpy(key_out, node_key(leaf, t->table, leaf_idx), t->table->key_size);
-        memcpy(value_out, node_value(leaf, t->table, 0, leaf_idx), t->table->value_size);
-        return SprawlResult_OK;
+    if (first == PAGE_COUNT(leaf)) {
+        // move to the next leaf (walk back up the tree until an ancestor has 
+        // a next child to the right, then get that ancestor's leftmost leaf)
+        first = 0;
+
+        u8 stop = 1;
+        while (stop < t->height && child_idx[stop] + 1 >= PAGE_COUNT(path[stop])) {
+            stop++;
+        }
+
+        if (stop == t->height) return SprawlResult_OK;
+
+        u8 *page;
+        u64 page_num = get_u64le(node_value(path[stop], t->table, stop, child_idx[stop] + 1));
+        for (u32 i = 0; i < stop; i++) {
+            u8 level = (u8)(stop - 1 - i);
+            SprawlResult r = node_pin(c, t, page_num, level, &page);
+            if (r != SprawlResult_OK) return r;
+
+            if (level > 0) page_num = get_u64le(node_value(page, t->table, level, 0));
+        }
+
+        leaf = page;
+
+        if (memcmp(node_key(leaf, t->table, 0), key, t->table->key_size) < 0) return SprawlResult_Corrupt;
     }
 
-    u8 stop = 1;
-    while (stop < t->height && child_idx[stop] + 1 >= PAGE_COUNT(path[stop])) {
-        stop++;
-    }
-
-    if (stop == t->height) {
-        *found = false;
-        return SprawlResult_OK;
-    }
-
-    u8 *page;
-    u64 page_num = get_u64le(node_value(path[stop], t->table, stop, child_idx[stop] + 1));
-    for (u32 i = 0; i < stop; i++) {
-        u8 level = (u8)(stop - 1 - i);
-        SprawlResult r = node_pin(c, t, page_num, level, &page);
-        if (r != SprawlResult_OK) return r;
-
-        if (level > 0) page_num = get_u64le(node_value(page, t->table, level, 0));
-    }
-
-    // page should be the leaf after the loop; write the first entry out
-    *found = true;
-    memcpy(key_out, node_key(page, t->table, 0), t->table->key_size);
-    memcpy(value_out, node_value(page, t->table, 0, 0), t->table->value_size);
+    *count_out = (max < PAGE_COUNT(leaf) - first) ? max : PAGE_COUNT(leaf) - first;
+    memcpy(keys_out, node_key(leaf, t->table, first), t->table->key_size * (*count_out));
+    if (t->table->value_size > 0) memcpy(values_out, node_value(leaf, t->table, 0, first), t->table->value_size * (*count_out));
     return SprawlResult_OK;
+}
+
+SprawlResult btree_seek(sprawl_cache *c, const sprawl_tree *t, const u8 *key,
+                        u8 *key_out, u8 *value_out, bool *found) {
+    u32 count;
+    SprawlResult r = btree_scan_leaf(c, t, key, 1, key_out, value_out, &count);
+    if (r != SprawlResult_OK) return r;
+    *found = (count > 0);
+    return r;
 }
 
 SprawlResult btree_insert_prepare(sprawl_cache *c, const sprawl_tree *t, const u8 *key) {
@@ -321,11 +337,14 @@ static void page_remove(sprawl_tree *t, u8 *page, u32 idx) {
 
 static u64 page_split(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, 
                            u8 *left_page, u32 idx, const u8 *key, 
-                           const u8 *value, u8 (*separator)[KEY_SIZE_MAX]) {
+                           const u8 *value, bool rightmost, u8 (*separator)[KEY_SIZE_MAX]) {
     sprawl_page_header left_header;
     page_header_read(left_page, &left_header);
 
-    u16 left_count = left_header.count / 2;
+    // u16 left_count = left_header.count / 2;
+    u16 left_count = (idx == left_header.count && rightmost) 
+        ? (u16)(left_header.count - 1) 
+        : (left_header.count / 2);
     u16 right_count = left_header.count - left_count;
 
     left_header.count = left_count;
@@ -396,8 +415,9 @@ void btree_insert_apply(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, const 
     u32 idx = 0;
     u8 *path[TREE_HEIGHT_MAX];
     u32 child_idx[TREE_HEIGHT_MAX]; 
+    bool rightmost[TREE_HEIGHT_MAX];
 
-    u8 *page = walk_pinned(c, t, key, path, child_idx);
+    u8 *page = walk_pinned(c, t, key, path, child_idx, rightmost);
     bool found = leaf_find(page, t->table, key, &idx);
 
     bool split = false;
@@ -416,7 +436,7 @@ void btree_insert_apply(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, const 
     } else {
         // split page
         split = true;
-        right_page_num = page_split(c, a, t, page, idx, key, value, &separator);
+        right_page_num = page_split(c, a, t, page, idx, key, value, rightmost[0], &separator);
     }
 
     for (u8 level = 1; level < t->height; level++) {
@@ -436,7 +456,7 @@ void btree_insert_apply(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, const 
                 split = false;
             } else {
                 u8 parent_separator[KEY_SIZE_MAX];
-                right_page_num = page_split(c, a, t, parent, child_idx[level]+1, separator, v, &parent_separator);
+                right_page_num = page_split(c, a, t, parent, child_idx[level]+1, separator, v, rightmost[level], &parent_separator);
                 memcpy(separator, parent_separator, KEY_SIZE_MAX);
             }
         }
@@ -492,7 +512,7 @@ void btree_delete_apply(sprawl_cache *c, sprawl_alloc *a, sprawl_tree *t, const 
     u32 idx;
     u8 *path[TREE_HEIGHT_MAX];
     u32 child_idx[TREE_HEIGHT_MAX]; 
-    u8 *leaf = walk_pinned(c, t, key, path, child_idx);
+    u8 *leaf = walk_pinned(c, t, key, path, child_idx, NULL);
     CHECK(leaf_find(leaf, t->table, key, &idx));
 
     u8 stop = removal_level(t, path);

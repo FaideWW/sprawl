@@ -518,6 +518,15 @@ void cache_set_validated(sprawl_cache *c, const u8 *page) {
     c->slots[idx].validated = true;
 }
 
+u64 cache_generation_of(sprawl_cache *c, u64 page_num) {
+    u32 idx = bucket_lookup(c, page_num);
+    if (idx == CACHE_SLOT_NONE) return 0;
+    CHECK(c->slots[idx].pinned);
+    CHECK(c->slots[idx].state == SlotState_Clean || c->slots[idx].state == SlotState_Dirty);
+    u8 *page = c->pages[idx];
+    return PAGE_GENERATION(page);
+}
+
 void cache_drop_all(sprawl_cache *c) {
     CHECK(c->in_flight == 0);
     for (u32 i = 0; i < c->slot_count; i++) {

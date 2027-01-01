@@ -59,6 +59,14 @@ typedef struct {
 SprawlResult btree_get(sprawl_cache *c, const sprawl_tree *t, const u8 *key, 
                        u8 *value_out, bool *found);
 
+// finds the first entry with key >= `key`, then copies up to `max` contiguous entries 
+// into the provided *_out arrays, stopping early if the end of the leaf is reached. the 
+// final count of copied entries is written to count_out. If traversal fails, returns the 
+// underlying error, or OK if successful.
+// The caller must cache_reserve at least `2 * t->height` slots before calling scan_leaf.
+SprawlResult btree_scan_leaf(sprawl_cache *c, const sprawl_tree *t, const u8 *key, u32 max, 
+                             u8 *keys_out, u8 *values_out, u32 *count_out);
+
 // finds the first entry with key >= `key`. writes `found` with the result of the search, 
 // and `key_out`/`value_out` if found is true. if traversal fails, returns the underlying error,
 // or OK if successful.

@@ -137,6 +137,9 @@ bool cache_validated(sprawl_cache *c, const u8 *page);
 // sets `validated = true` on the page's cache slot
 void cache_set_validated(sprawl_cache *c, const u8 *page);
 
+// returns the generation of the page if it is resident in cache, or 0 if not
+u64 cache_generation_of(sprawl_cache *c, u64 page_num);
+
 // frees every page. Must not be called if there are IO operations in flight.
 void cache_drop_all(sprawl_cache *c);
 

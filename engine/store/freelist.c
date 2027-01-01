@@ -86,7 +86,7 @@ static void fl_copy_moved(sprawl_freelist *f) {
 static u64 fl_pop(sprawl_freelist *f, u64 *page_empty_out) {
     *page_empty_out = 0;
 
-    if (f->usable > 0) {
+    if (f->usable > 0 && f->copy.remaining > 1) {
         // if copy has pages available, use one
         u8 *page = cache_pinned(f->c, f->copy.page);
         u64 new_page = fl_entry(page, f->usable - 1);
@@ -269,6 +269,24 @@ static u64 alloc_page(void *ctx) {
 static void free_page(void *ctx, u64 page_num) {
     sprawl_freelist *f = (sprawl_freelist *)ctx;
     CHECK(2 <= page_num && page_num < f->page_count);
+
+    if (cache_generation_of(f->c, page_num) == f->c->generation) {
+        if (f->copy.page == 0) fl_start(f);
+        if (f->copy.remaining < FL_CAP) {
+            u8 *page = cache_pinned(f->c, f->copy.page);
+            if (f->usable < f->copy.remaining) fl_set_entry(page, f->copy.remaining, fl_entry(page, f->usable));
+            
+            fl_set_entry(page, f->usable, page_num);
+            f->usable++;
+            f->copy.remaining++;
+
+            fl_set_count(page, f->copy.remaining);
+            cache_mark_dirty(f->c, page);
+            fl_copy_moved(f);
+            return;
+        }
+    }
+
     fl_retire(f, page_num);
 }
 
