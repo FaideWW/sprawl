@@ -270,14 +270,27 @@ static bool evict_and_upload(sprawl_render_cache *rc, const sprawl_point *chunk_
     return true;
 }
 
+static void claim_visible(sprawl_render_cache *rc, const sprawl_render_frame_args *args, u32 start_idx, u32 *slots_used_this_frame) {
+    // if resident chunks from a previous frame are still visible this frame, update their frame counter
+    u32 claim_limit = (args->visible_count < rc->slot_count) ? args->visible_count : rc->slot_count;
+    for (u32 i = start_idx; i < claim_limit; i++) {
+        u32 slot_idx = bucket_lookup(rc, args->visible_chunks[i]);
+        if (slot_idx != UINT32_MAX && rc->slots[slot_idx].used_frame != rc->frame_id) {
+            rc->slots[slot_idx].used_frame = rc->frame_id;
+            (*slots_used_this_frame)++;
+        }
+    }
+}
+
 static SprawlResult prepare_committed(sprawl_render_cache *rc, 
                                       sprawl_board *b, 
                                       const sprawl_render_frame_args *args,
                                       u32 commit_draw_cap,
+                                      u32 slots_used_this_frame,
+                                      bool claimed,
                                       sprawl_render_frame_info *info_out,
                                       u64 *bytes_uploaded) {
     bool doc_fetch_available = !info_out->pending && (b->d->s->state == StoreState_Ready) && (b->d->step == DocStep_None);
-    u32 slots_used_this_frame = 0;
     SprawlResult r;
 
     // walk visible chunks and build draw calls
@@ -334,6 +347,10 @@ static SprawlResult prepare_committed(sprawl_render_cache *rc,
                 continue;
             } 
             if (r != SprawlResult_OK) return r;
+            if (!claimed && rc->slots[rc->hand].occupied) { 
+                claim_visible(rc, args, i + 1, &slots_used_this_frame); 
+                claimed = true;
+            }
             if (*bytes_uploaded + (stored_count * sizeof(sprawl_point)) > args->upload_budget_bytes || !evict_and_upload(rc, chunk_points, stored_count, true, &slot_idx)) {
                 info_out->pending = true;
                 doc_fetch_available = false;
@@ -512,7 +529,9 @@ SprawlResult render_cache_prepare(sprawl_render_cache *rc,
     }
 
     rc->frame_id++;
+    u32 slots_used_this_frame = 0;
     u64 bytes_uploaded = 0;
+    bool claimed = false;
    
     // resume in-flight fetches
     SprawlResult r = SprawlResult_OK;
@@ -526,15 +545,21 @@ SprawlResult render_cache_prepare(sprawl_render_cache *rc,
         } else if (r != SprawlResult_OK) {
             return r;
         } else if (bucket_lookup(rc, rc->fetch_ref) == UINT32_MAX) {
-            if (bytes_uploaded + stored_count * sizeof(sprawl_point) > args->upload_budget_bytes) {
-                // byte budget exceeded
-                info_out->pending = true;
-            } else {
-                u32 slot_idx;
-                if (!evict_and_upload(rc, chunk_points, stored_count, false, &slot_idx)) {
+            if (!claimed && rc->slots[rc->hand].occupied) {
+                claim_visible(rc, args, 0, &slots_used_this_frame);
+                claimed = true;
+            }
+            if (slots_used_this_frame < rc->slot_count) {
+                if (bytes_uploaded + stored_count * sizeof(sprawl_point) > args->upload_budget_bytes) {
+                    // byte budget exceeded
                     info_out->pending = true;
                 } else {
-                    bytes_uploaded += stored_count * sizeof(sprawl_point);
+                    u32 slot_idx;
+                    if (!evict_and_upload(rc, chunk_points, stored_count, false, &slot_idx)) {
+                        info_out->pending = true;
+                    } else {
+                        bytes_uploaded += stored_count * sizeof(sprawl_point);
+                    }
                 }
             }
         }
@@ -554,7 +579,7 @@ SprawlResult render_cache_prepare(sprawl_render_cache *rc,
     u32 preview_reserved_chunks = (preview_chunks <= preview_cap) ? preview_chunks : preview_cap;
 
     u32 commit_cap = args->draws_cap - preview_reserved_chunks;
-    r = prepare_committed(rc, b, args, commit_cap, info_out, &bytes_uploaded);
+    r = prepare_committed(rc, b, args, commit_cap, slots_used_this_frame, claimed, info_out, &bytes_uploaded);
     if (r != SprawlResult_OK) return r;
 
     if (gesture_visible) {

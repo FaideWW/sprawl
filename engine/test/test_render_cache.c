@@ -860,11 +860,57 @@ static void test_render_cache_eviction(u64 *rng) {
     check_draws(&draws[0], 1, samples, 4);
     check_draws(&draws[1], 1, samples + (4 * 8), 4);
 
+    // frame 1.6
+    args.renderer_gen++;
+    args.visible_chunks = chunks;
+    args.visible_count = 8;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(info.draw_count == 8);
+    for (u32 i = 0; i < 8; i++) check_draws(draws + i, 1, samples + (4 * i), 4);
+
+    // cache miss ahead of hits
+    sprawl_chunk_ref chunks3[8];
+    chunks3[0] = chunks[8];
+    for (u32 i = 0; i < 7; i++) chunks3[i + 1] = chunks[i];
+    args.visible_chunks = chunks3;
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(!info.pending);
+    CHECK(!info.incomplete);
+    CHECK(info.draw_count == 8);
+    CHECK(uploads_this_frame == 1);
+    check_draws(&draws[0], 1, samples + 4 * 8, 4);
+    for (u32 i = 0; i < 7; i++) check_draws(&draws[i+1], 1, samples + (4 * i), 4);
+
+    SprawlResult r;
+    RUN(&c, r, store_persist(&s));
+    cache_drop_all(&c);
+    
+    // resumed fetch ahead of hits
+    chunks3[0] = chunks[9];
+    CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    CHECK(info.pending);
+    CHECK(uploads_this_frame == 0);
+    CHECK(info.draw_count == 7);
+    u32 total_uploads = 0;
+    while (info.pending) {
+        cache_poll(&c);
+        CHECK(step_frame(&args, &info) == SprawlResult_OK);
+        total_uploads += uploads_this_frame;
+    }
+    CHECK(total_uploads == 1);
+    CHECK(info.draw_count == 8);
+    check_draws(&draws[0], 1, samples + (4 * 9), 4);
+    for (u32 i = 0; i < 7; i++) check_draws(&draws[i+1], 1, samples + (4 * i), 4);
+
     // restore cache contents before next test
     args.renderer_gen++;
     args.visible_chunks = chunks;
     args.visible_count = 8;
     CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    while (info.pending) {
+        cache_poll(&c);
+        CHECK(step_frame(&args, &info) == SprawlResult_OK);
+    }
     for (u32 i = 0; i < 8; i++) check_draws(draws + i, 1, samples + (4 * i), 4);
 
     // frame 2: window shift (from [0..7] -> [2..9]; no longer overflowing)
@@ -902,19 +948,18 @@ static void test_render_cache_eviction(u64 *rng) {
     fresh(rng);
     sprawl_point samples2[96];
     sprawl_draw_gesture gestures2[24];
-    sprawl_chunk_ref chunks3[24];
+    sprawl_chunk_ref chunks4[24];
     for (u32 i = 0; i < 24; i++) {
         sprawl_point *fp = samples2 + (4 * i);
         samples_fill(rng, camera, fp, 4);
         stroke_draw(camera, now_ms++, fp, 4, gestures2 + i);
-        chunks3[i] = (sprawl_chunk_ref){
+        chunks4[i] = (sprawl_chunk_ref){
             .stroke_id = gestures2[i].id,
             .chunk_index = 0,
         };
     }
 
     sprawl_rendered_stroke draws2[24];
-    SprawlResult r;
     RUN(&c, r, store_persist(&s));
     CHECK(r == SprawlResult_OK);
     restart(rng);
@@ -925,7 +970,7 @@ static void test_render_cache_eviction(u64 *rng) {
         .draws_out = draws2,
         .gesture = NULL,
         .upload_budget_bytes = UINT64_MAX,
-        .visible_chunks = chunks3,
+        .visible_chunks = chunks4,
         .visible_count = 1,
     };
     
@@ -934,7 +979,7 @@ static void test_render_cache_eviction(u64 *rng) {
     CHECK(info.pending);
 
     // simulate pan by changing the visible set (should evict chunks[0] to make room for [1..8])
-    args.visible_chunks = chunks3 + 1;
+    args.visible_chunks = chunks4 + 1;
     args.visible_count = 8;
     while (info.pending) {
         cache_poll(&c);
@@ -958,7 +1003,7 @@ static void test_render_cache_eviction(u64 *rng) {
     // mid-fetch reset  (cold cache)
     cache_drop_all(&c);
     args.renderer_gen++;
-    args.visible_chunks = chunks3;
+    args.visible_chunks = chunks4;
     args.visible_count = 4;
     CHECK(step_frame(&args, &info) == SprawlResult_OK);
     CHECK(c.in_flight > 0);
@@ -979,7 +1024,7 @@ static void test_render_cache_eviction(u64 *rng) {
         u32 byte_budget = 72 * (u32)(1 + rng_next(rng) % 3);
 
         args.upload_budget_bytes = byte_budget;
-        args.visible_chunks = chunks3 + chunk_start;
+        args.visible_chunks = chunks4 + chunk_start;
         args.visible_count = chunk_count;
 
         if (c.in_flight == 0 && rng_next(rng) % 4 == 0) cache_drop_all(&c);
